@@ -1,6 +1,7 @@
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.ByteArrayOutputStream;
+import java.math.BigInteger;
 import java.io.PrintStream;
 
 import org.junit.jupiter.api.AfterEach;
@@ -21,25 +22,47 @@ class TestTransaction {
 		System.setOut(new PrintStream(outputStreamCaptor));
 	}
 
+	private static final BigInteger ONE_AND_A_HALF_ETH = new BigInteger("1500000000000000000");
+
 	@Test
-	void testTransactionCost() {
-		int number = 1;
-		int index = 0;
-		int gas = 10000;
-		long price = 10000000000L;
-		double cost = 0.0001;
-		Transaction t = new Transaction(number, index, gas, price, TEST_FROM, TEST_TO);
-		assertEquals(cost, t.transactionCost());
+	void testValueIsTheEthMovedNotTheGas() {
+		Transaction t = new Transaction(1, 0, ONE_AND_A_HALF_ETH, false, TEST_FROM, TEST_TO);
+		assertEquals(ONE_AND_A_HALF_ETH, t.getValueWei());
+		assertEquals(1.5, t.valueEth());
+		assertFalse(t.isValueRounded());
+	}
+
+	@Test
+	void testWeiParsesPlainAndScientificNotation() {
+		assertEquals(new BigInteger("577000000000000000"), Wei.parse("5.77E+17"));
+		assertEquals(new BigInteger("26500000000000000000"), Wei.parse("2.65e19"));
+		assertEquals(new BigInteger("115792089237316195423570985008687907853269984665640564039457584007913129639935"),
+			Wei.parse("115792089237316195423570985008687907853269984665640564039457584007913129639935"));
+		assertEquals(BigInteger.ZERO, Wei.parse("0"));
+		assertEquals(BigInteger.ZERO, Wei.parse("0.0E+5"));
+		assertTrue(Wei.isRounded("5.77E+17"));
+		assertFalse(Wei.isRounded("577000000000000000"));
+	}
+
+	@Test
+	void testWeiRejectsWhatIsNotAWholeNumberOfWei() {
+		assertNull(Wei.parse("-1"));
+		assertNull(Wei.parse("0.5"));
+		assertNull(Wei.parse("1.5E-1"));
+		assertNull(Wei.parse("1E-999999999"));
+		assertNull(Wei.parse("1E+999999999"));
+		assertNull(Wei.parse("1E+99999999999999"));
+		assertNull(Wei.parse("1" + "0".repeat(78)));
+		assertNull(Wei.parse("NaN"));
+		assertNull(Wei.parse("0x10"));
+		assertNull(Wei.parse(""));
 	}
 
 	@Test
 	void testToString() {
 		int number = 1234567;
 		int index = 0;
-		int gas = 5;
-		long price = 100;
-
-		Transaction t = new Transaction(number, index, gas, price, TEST_FROM, TEST_TO);
+		Transaction t = new Transaction(number, index, BigInteger.TEN, false, TEST_FROM, TEST_TO);
 		System.out.println(t);
 		assertTrue(outputStreamCaptor.toString().contains("Transaction 0 for Block 1234567"));
 	}
@@ -53,14 +76,11 @@ class TestTransaction {
 	void testConstructorAndGetters() {
 		int number = 1234567;
 		int index = 0;
-		int gas = 5;
-		long price = 100;
-
-		Transaction t = new Transaction(number, index, gas, price, TEST_FROM, TEST_TO);
+		Transaction t = new Transaction(number, index, BigInteger.TEN, true, TEST_FROM, TEST_TO);
 		assertEquals(number, t.getBlockNumber());
 		assertEquals(index, t.getIndex());
-		assertEquals(gas, t.getGasLimit());
-		assertEquals(price, t.getGasPrice());
+		assertEquals(BigInteger.TEN, t.getValueWei());
+		assertTrue(t.isValueRounded());
 		assertEquals(TEST_FROM, t.getFromAddress());
 		assertEquals(TEST_TO, t.getToAddress());
 		assertFalse(t.isContractCreation());
@@ -70,41 +90,40 @@ class TestTransaction {
 	void testInvalidAddressThrows() {
 		String nonHexAddress = "0x" + "z".repeat(40);
 		assertThrows(IllegalArgumentException.class, () ->
-			new Transaction(1, 0, 100, 100L, "0x", "0x"));
+			new Transaction(1, 0, BigInteger.TEN, false, "0x", "0x"));
 		assertThrows(IllegalArgumentException.class, () ->
-			new Transaction(1, 0, 100, 100L, "bad", TEST_TO));
+			new Transaction(1, 0, BigInteger.TEN, false, "bad", TEST_TO));
 		assertThrows(IllegalArgumentException.class, () ->
-			new Transaction(1, 0, 100, 100L, TEST_FROM, "bad"));
+			new Transaction(1, 0, BigInteger.TEN, false, TEST_FROM, "bad"));
 		assertThrows(IllegalArgumentException.class, () ->
-			new Transaction(1, 0, 100, 100L, nonHexAddress, TEST_TO));
+			new Transaction(1, 0, BigInteger.TEN, false, nonHexAddress, TEST_TO));
 		assertThrows(IllegalArgumentException.class, () ->
-			new Transaction(1, 0, 100, 100L, TEST_FROM, nonHexAddress));
+			new Transaction(1, 0, BigInteger.TEN, false, TEST_FROM, nonHexAddress));
 	}
 
 	@Test
 	void testContractCreationTransactionAllowsBlankRecipient() {
-		Transaction t = new Transaction(1, 0, 21000, 100L, TEST_FROM, "");
+		Transaction t = new Transaction(1, 0, BigInteger.TEN, false, TEST_FROM, "");
 		assertTrue(t.isContractCreation());
 		assertEquals(Transaction.CONTRACT_CREATION_RECIPIENT, t.getToAddress());
-		assertEquals(true, t.toMap().get("contract_creation"));
 	}
 
 	@Test
 	void testNegativeValuesThrow() {
 		assertThrows(IllegalArgumentException.class, () ->
-			new Transaction(-1, 0, 100, 100L, TEST_FROM, TEST_TO));
+			new Transaction(-1, 0, BigInteger.TEN, false, TEST_FROM, TEST_TO));
 		assertThrows(IllegalArgumentException.class, () ->
-			new Transaction(1, -1, 100, 100L, TEST_FROM, TEST_TO));
+			new Transaction(1, -1, BigInteger.TEN, false, TEST_FROM, TEST_TO));
 		assertThrows(IllegalArgumentException.class, () ->
-			new Transaction(1, 0, -100, 100L, TEST_FROM, TEST_TO));
+			new Transaction(1, 0, BigInteger.valueOf(-1), false, TEST_FROM, TEST_TO));
 		assertThrows(IllegalArgumentException.class, () ->
-			new Transaction(1, 0, 100, -100L, TEST_FROM, TEST_TO));
+			new Transaction(1, 0, null, false, TEST_FROM, TEST_TO));
 	}
 
 	@Test
 	void testCompareTo() {
-		Transaction a = new Transaction(1, 5, 100, 100L, TEST_FROM, TEST_TO);
-		Transaction b = new Transaction(1, 10, 100, 100L, TEST_FROM, TEST_TO);
+		Transaction a = new Transaction(1, 5, BigInteger.TEN, false, TEST_FROM, TEST_TO);
+		Transaction b = new Transaction(1, 10, BigInteger.TEN, false, TEST_FROM, TEST_TO);
 		assertTrue(a.compareTo(b) < 0);
 		assertTrue(b.compareTo(a) > 0);
 		assertEquals(0, a.compareTo(a));

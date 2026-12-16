@@ -30,9 +30,25 @@ export function formatEth(value: number): string {
   return `${formatDecimal(value, 6)} ETH`;
 }
 
-export function formatSignedEth(value: number): string {
-  const prefix = value > 0 ? "+" : "";
-  return prefix + formatEth(value);
+/**
+ * An ETH value. When the export rounded it (or any value behind a total), it is shown
+ * to three significant digits after "≈", rather than with digits the data does not have.
+ */
+export function formatValue(value: number, rounded: boolean, signed = false): string {
+  const signDisplay = signed ? "exceptZero" : "auto";
+  if (rounded) {
+    const digits = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 3, signDisplay }).format(value);
+    return `≈${digits} ETH`;
+  }
+  if (value !== 0 && Math.abs(value) < 0.0000005) {
+    return `${value < 0 ? "-" : ""}<0.000001 ETH`;
+  }
+  const digits = new Intl.NumberFormat("en-US", { maximumFractionDigits: 6, signDisplay }).format(value);
+  return `${digits} ETH`;
+}
+
+export function formatGwei(wei: number): string {
+  return `${formatDecimal(wei / 1e9, 2)} gwei`;
 }
 
 export function formatRange(start: number, end: number): string {

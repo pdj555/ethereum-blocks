@@ -1,3 +1,4 @@
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -30,17 +31,28 @@ public final class AgentAPI {
         long totalTx = 0;
         int parsedTx = 0;
         int blocksWithTx = 0;
-        double totalCostEth = 0.0;
+        int roundedValues = 0;
+        long gasUsed = 0;
+        long gasLimit = 0;
+        BigInteger burned = null;
+        BigInteger value = BigInteger.ZERO;
         Map<String, Integer> minerFreq = new HashMap<>();
 
         for (Blocks block : blocks) {
             totalTx += block.getTransactionCount();
+            gasUsed += block.getGasUsed();
+            gasLimit += block.getGasLimit();
             minerFreq.merge(block.getMiner(), 1, Integer::sum);
+            BigInteger blockBurn = block.burnedWei();
+            if (blockBurn != null) {
+                burned = burned == null ? blockBurn : burned.add(blockBurn);
+            }
             ArrayList<Transaction> txs = block.getTransactions();
             if (!txs.isEmpty()) {
                 blocksWithTx++;
                 for (Transaction tx : txs) {
-                    totalCostEth += tx.transactionCost();
+                    value = value.add(tx.getValueWei());
+                    if (tx.isValueRounded()) roundedValues++;
                     parsedTx++;
                 }
             }
@@ -51,9 +63,12 @@ public final class AgentAPI {
         result.put("total_transactions_metadata", totalTx);
         result.put("parsed_transactions", parsedTx);
         result.put("blocks_with_parsed_tx", blocksWithTx);
-        result.put("total_cost_eth", totalCostEth);
         result.put("avg_tx_per_block", (double) totalTx / blocks.size());
-        result.put("avg_cost_per_tx_eth", parsedTx == 0 ? 0.0 : totalCostEth / parsedTx);
+        result.put("gas_used_ratio", gasLimit == 0 ? 0.0 : (double) gasUsed / gasLimit);
+        // Every block's burn is in its own row, so this total does not depend on the transaction export.
+        result.put("burned_eth", burned == null ? null : Wei.toEth(burned));
+        result.put("value_eth", Wei.toEth(value));
+        result.put("value_rounded_transactions", roundedValues);
 
         // Block range
         int minBlock = Integer.MAX_VALUE, maxBlock = Integer.MIN_VALUE;
@@ -66,7 +81,6 @@ public final class AgentAPI {
 
         result.put("top_miners", topEntries(minerFreq, topN));
         result.put("concentration_risk", concentrationRisk(minerFreq, blocks.size()));
-        result.put("cost_outliers", costOutliersData(blocks, topN));
 
         return result;
     }
@@ -87,28 +101,26 @@ public final class AgentAPI {
         result.put("miner", block.getMiner());
         result.put("timestamp", block.getDate());
         result.put("transaction_count_metadata", block.getTransactionCount());
+        result.put("gas_used", block.getGasUsed());
+        result.put("gas_limit", block.getGasLimit());
+        Long baseFee = block.getBaseFeePerGas();
+        result.put("base_fee_gwei", baseFee == null ? null : Wei.toGwei(baseFee));
+        BigInteger burned = block.burnedWei();
+        result.put("burned_eth", burned == null ? null : Wei.toEth(burned));
 
         ArrayList<Transaction> txs = block.getTransactions();
         result.put("parsed_transaction_count", txs.size());
-        result.put("avg_cost_eth", block.avgTransactionCost());
 
         if (!txs.isEmpty()) {
-            double totalCost = 0, maxCost = 0, minCost = Double.MAX_VALUE;
             Map<String, Integer> senderCounts = new HashMap<>();
             Map<String, Integer> receiverCounts = new HashMap<>();
 
             for (Transaction tx : txs) {
-                double cost = tx.transactionCost();
-                totalCost += cost;
-                maxCost = Math.max(maxCost, cost);
-                minCost = Math.min(minCost, cost);
                 senderCounts.merge(tx.getFromAddress(), 1, Integer::sum);
                 receiverCounts.merge(tx.getToAddress(), 1, Integer::sum);
             }
 
-            result.put("total_cost_eth", totalCost);
-            result.put("max_tx_cost_eth", maxCost);
-            result.put("min_tx_cost_eth", minCost);
+            result.put("value_eth", Wei.toEth(block.valueWei()));
             result.put("unique_senders", senderCounts.size());
             result.put("unique_receivers", receiverCounts.size());
             result.put("top_senders", topEntries(senderCounts, 5));
@@ -139,11 +151,10 @@ public final class AgentAPI {
         }
 
         int inCount = 0, outCount = 0;
-        double inEth = 0, outEth = 0;
+        BigInteger inWei = BigInteger.ZERO, outWei = BigInteger.ZERO;
         int firstBlock = Integer.MAX_VALUE, lastBlock = Integer.MIN_VALUE;
         Map<String, Integer> counterparties = new HashMap<>();
         Map<Integer, Integer> activityByBlock = new HashMap<>();
-        Map<String, Double> counterpartyVolume = new HashMap<>();
 
         for (Blocks block : blocks) {
             for (Transaction tx : block.getTransactions()) {
@@ -157,18 +168,15 @@ public final class AgentAPI {
                 lastBlock = Math.max(lastBlock, block.getNumber());
                 activityByBlock.merge(block.getNumber(), 1, Integer::sum);
 
-                double cost = tx.transactionCost();
                 if (isOut) {
                     outCount++;
-                    outEth += cost;
+                    outWei = outWei.add(tx.getValueWei());
                     counterparties.merge(to, 1, Integer::sum);
-                    counterpartyVolume.merge(to, cost, Double::sum);
                 }
                 if (isIn) {
                     inCount++;
-                    inEth += cost;
+                    inWei = inWei.add(tx.getValueWei());
                     counterparties.merge(from, 1, Integer::sum);
-                    counterpartyVolume.merge(from, cost, Double::sum);
                 }
             }
         }
@@ -184,9 +192,9 @@ public final class AgentAPI {
         result.put("total_interactions", total);
         result.put("inbound_count", inCount);
         result.put("outbound_count", outCount);
-        result.put("inbound_eth", inEth);
-        result.put("outbound_eth", outEth);
-        result.put("net_flow_eth", inEth - outEth);
+        result.put("inbound_eth", Wei.toEth(inWei));
+        result.put("outbound_eth", Wei.toEth(outWei));
+        result.put("net_flow_eth", Wei.toEth(inWei.subtract(outWei)));
         result.put("first_block", firstBlock);
         result.put("last_block", lastBlock);
         result.put("active_blocks", activityByBlock.size());
@@ -234,41 +242,6 @@ public final class AgentAPI {
     }
 
     /**
-     * Compare two blocks — structured diff for agent reasoning.
-     */
-    public static Map<String, Object> compareBlocks(ArrayList<Blocks> blocks, int blockA, int blockB) {
-        Map<String, Object> result = new LinkedHashMap<>();
-        Blocks a = findBlock(blocks, blockA);
-        Blocks b = findBlock(blocks, blockB);
-
-        if (a == null || b == null) {
-            result.put("error", "block_not_found");
-            if (a == null) result.put("missing", blockA);
-            if (b == null) result.put("missing", blockB);
-            return result;
-        }
-
-        result.put("block_a", blockA);
-        result.put("block_b", blockB);
-        result.put("block_diff", Math.abs(a.getNumber() - b.getNumber()));
-        result.put("time_diff_seconds", Math.abs(a.getTimestamp() - b.getTimestamp()));
-        result.put("tx_count_a", a.getTransactionCount());
-        result.put("tx_count_b", b.getTransactionCount());
-        result.put("tx_count_diff", Math.abs(a.getTransactionCount() - b.getTransactionCount()));
-        try {
-            result.put("transactions_between", Blocks.transactionDiff(a, b));
-        } catch (Exception e) {
-            result.put("transactions_between", -1);
-        }
-        result.put("avg_cost_a_eth", a.avgTransactionCost());
-        result.put("avg_cost_b_eth", b.avgTransactionCost());
-        result.put("cost_diff_eth", Math.abs(a.avgTransactionCost() - b.avgTransactionCost()));
-        result.put("same_miner", a.getMiner().equals(b.getMiner()));
-
-        return result;
-    }
-
-    /**
      * Miner concentration analysis — governance risk detection.
      */
     public static Map<String, Object> minerAnalysis(ArrayList<Blocks> blocks, int topN) {
@@ -305,48 +278,6 @@ public final class AgentAPI {
     }
 
     /**
-     * List all blocks with key metrics — bulk data for agent pipelines.
-     */
-    public static List<Map<String, Object>> listBlocks(ArrayList<Blocks> blocks) {
-        List<Map<String, Object>> list = new ArrayList<>();
-        if (blocks == null) return list;
-
-        for (Blocks block : blocks) {
-            Map<String, Object> entry = new LinkedHashMap<>();
-            entry.put("number", block.getNumber());
-            entry.put("miner", block.getMiner());
-            entry.put("timestamp", block.getDate());
-            entry.put("tx_count", block.getTransactionCount());
-            entry.put("parsed_tx", block.getTransactions().size());
-            entry.put("avg_cost_eth", block.avgTransactionCost());
-            list.add(entry);
-        }
-        return list;
-    }
-
-    /**
-     * Transaction-level data for a block — full detail for agent processing.
-     */
-    public static List<Map<String, Object>> blockTransactions(ArrayList<Blocks> blocks, int blockNumber) {
-        List<Map<String, Object>> list = new ArrayList<>();
-        Blocks block = findBlock(blocks, blockNumber);
-        if (block == null) return list;
-
-        for (Transaction tx : block.getTransactions()) {
-            Map<String, Object> entry = new LinkedHashMap<>();
-            entry.put("index", tx.getIndex());
-            entry.put("from", tx.getFromAddress());
-            entry.put("to", tx.getToAddress());
-            entry.put("contract_creation", tx.isContractCreation());
-            entry.put("gas_limit", tx.getGasLimit());
-            entry.put("gas_price", tx.getGasPrice());
-            entry.put("cost_eth", tx.transactionCost());
-            list.add(entry);
-        }
-        return list;
-    }
-
-    /**
      * Anomaly detection — find blocks that deviate from normal patterns.
      */
     public static Map<String, Object> detectAnomalies(ArrayList<Blocks> blocks, double zThreshold) {
@@ -356,37 +287,35 @@ public final class AgentAPI {
             return result;
         }
 
-        // Cost anomalies
-        List<Map<String, Object>> costAnomalies = new ArrayList<>();
-        List<Double> costs = new ArrayList<>();
-        Map<Integer, Double> blockCosts = new LinkedHashMap<>();
+        // Burn anomalies: base fee times gas used, over the blocks that have a base fee
+        List<Map<String, Object>> burnAnomalies = new ArrayList<>();
+        List<Double> burns = new ArrayList<>();
+        List<Integer> burnBlocks = new ArrayList<>();
 
         for (Blocks block : blocks) {
-            ArrayList<Transaction> txs = block.getTransactions();
-            if (!txs.isEmpty()) {
-                double avg = block.avgTransactionCost();
-                costs.add(avg);
-                blockCosts.put(block.getNumber(), avg);
+            BigInteger burned = block.burnedWei();
+            if (burned != null) {
+                burns.add(Wei.toEth(burned));
+                burnBlocks.add(block.getNumber());
             }
         }
 
-        if (costs.size() >= 3) {
-            double[] values = RobustStats.toArray(costs);
+        if (burns.size() >= 3) {
+            double[] values = RobustStats.toArray(burns);
             double[] scores = RobustStats.modifiedZ(values);
-            int i = 0;
-            for (Map.Entry<Integer, Double> entry : blockCosts.entrySet()) {
-                double z = scores[i++];
+            for (int i = 0; i < values.length; i++) {
+                double z = scores[i];
                 if (Math.abs(z) >= zThreshold) {
                     Map<String, Object> anomaly = new LinkedHashMap<>();
-                    anomaly.put("block", entry.getKey());
-                    anomaly.put("avg_cost_eth", entry.getValue());
+                    anomaly.put("block", burnBlocks.get(i));
+                    anomaly.put("burned_eth", values[i]);
                     anomaly.put("z_score", z);
                     anomaly.put("direction", z > 0 ? "high" : "low");
-                    costAnomalies.add(anomaly);
+                    burnAnomalies.add(anomaly);
                 }
             }
-            result.put("cost_median_eth", RobustStats.median(values));
-            result.put("cost_scale_eth", RobustStats.scale(values));
+            result.put("burn_median_eth", RobustStats.median(values));
+            result.put("burn_scale_eth", RobustStats.scale(values));
         }
 
         // Transaction volume anomalies
@@ -412,7 +341,7 @@ public final class AgentAPI {
 
         result.put("method", RobustStats.METHOD);
         result.put("z_threshold", zThreshold);
-        result.put("cost_anomalies", costAnomalies);
+        result.put("burn_anomalies", burnAnomalies);
         result.put("volume_anomalies", volumeAnomalies);
         if (volumeValues.length > 0) {
             result.put("volume_median", RobustStats.median(volumeValues));
@@ -463,9 +392,9 @@ public final class AgentAPI {
             }
         }
 
-        List<Map<String, Object>> costAnomalies = (List<Map<String, Object>>) anomalies.get("cost_anomalies");
-        if (costAnomalies != null && !costAnomalies.isEmpty()) {
-            actions.add("Review cost_anomalies first; high z-score blocks are the fastest path to unusual-flow explanations.");
+        List<Map<String, Object>> burnAnomalies = (List<Map<String, Object>>) anomalies.get("burn_anomalies");
+        if (burnAnomalies != null && !burnAnomalies.isEmpty()) {
+            actions.add("Review burn_anomalies first: a block that burned far more or less than its neighbours had unusual demand for block space.");
         }
 
         List<Map<String, Object>> whales = (List<Map<String, Object>>) network.get("whales");
@@ -499,41 +428,6 @@ public final class AgentAPI {
         else risk.put("level", "healthy");
 
         return risk;
-    }
-
-    private static List<Map<String, Object>> costOutliersData(ArrayList<Blocks> blocks, int limit) {
-        List<Map<String, Object>> outliers = new ArrayList<>();
-        List<Double> costs = new ArrayList<>();
-        Map<Integer, double[]> blockData = new LinkedHashMap<>();
-
-        for (Blocks block : blocks) {
-            ArrayList<Transaction> txs = block.getTransactions();
-            if (!txs.isEmpty()) {
-                double avg = block.avgTransactionCost();
-                costs.add(avg);
-                blockData.put(block.getNumber(), new double[]{avg, txs.size()});
-            }
-        }
-
-        if (costs.size() < 3) return outliers;
-
-        double[] scores = RobustStats.modifiedZ(RobustStats.toArray(costs));
-        int i = 0;
-        for (Map.Entry<Integer, double[]> entry : blockData.entrySet()) {
-            double z = scores[i++];
-            if (z >= RobustStats.DEFAULT_THRESHOLD) {
-                Map<String, Object> o = new LinkedHashMap<>();
-                o.put("block", entry.getKey());
-                o.put("avg_cost_eth", entry.getValue()[0]);
-                o.put("tx_count", (int) entry.getValue()[1]);
-                o.put("z_score", z);
-                outliers.add(o);
-            }
-        }
-
-        outliers.sort((a, b) -> Double.compare((double) b.get("z_score"), (double) a.get("z_score")));
-        if (outliers.size() > limit) outliers = outliers.subList(0, limit);
-        return outliers;
     }
 
     @SuppressWarnings("unchecked")

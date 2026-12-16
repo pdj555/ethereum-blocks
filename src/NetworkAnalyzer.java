@@ -14,8 +14,8 @@ import java.util.stream.Collectors;
 /**
  * Graph-based network analytics for Ethereum transaction data.
  *
- * Treats addresses as nodes and transactions as directed edges.
- * Provides: connected component analysis, whale detection,
+ * Treats addresses as nodes and transactions as directed edges, weighted by the
+ * ETH value each transaction moves. Provides: connected component analysis, whale detection,
  * hub identification, flow concentration, and risk scoring.
  */
 public final class NetworkAnalyzer {
@@ -40,16 +40,16 @@ public final class NetworkAnalyzer {
             for (Transaction tx : block.getTransactions()) {
                 String from = tx.getFromAddress().toLowerCase(Locale.ROOT);
                 String to = tx.getToAddress().toLowerCase(Locale.ROOT);
-                double cost = tx.transactionCost();
+                double value = tx.valueEth();
 
                 // Update edge
                 graph.computeIfAbsent(from, k -> new HashMap<>())
                       .computeIfAbsent(to, k -> new EdgeStats())
-                      .add(cost);
+                      .add(value);
 
                 // Update address stats
-                addressStats.computeIfAbsent(from, k -> new AddressStats()).addOutbound(cost, to);
-                addressStats.computeIfAbsent(to, k -> new AddressStats()).addInbound(cost, from);
+                addressStats.computeIfAbsent(from, k -> new AddressStats()).addOutbound(value, to);
+                addressStats.computeIfAbsent(to, k -> new AddressStats()).addInbound(value, from);
             }
         }
 
@@ -108,12 +108,12 @@ public final class NetworkAnalyzer {
             for (Transaction tx : block.getTransactions()) {
                 String from = tx.getFromAddress().toLowerCase(Locale.ROOT);
                 String to = tx.getToAddress().toLowerCase(Locale.ROOT);
-                double cost = tx.transactionCost();
+                double value = tx.valueEth();
                 graph.computeIfAbsent(from, k -> new HashMap<>())
                       .computeIfAbsent(to, k -> new EdgeStats())
-                      .add(cost);
-                allStats.computeIfAbsent(from, k -> new AddressStats()).addOutbound(cost, to);
-                allStats.computeIfAbsent(to, k -> new AddressStats()).addInbound(cost, from);
+                      .add(value);
+                allStats.computeIfAbsent(from, k -> new AddressStats()).addOutbound(value, to);
+                allStats.computeIfAbsent(to, k -> new AddressStats()).addInbound(value, from);
             }
         }
 
@@ -351,9 +351,9 @@ public final class NetworkAnalyzer {
         int count = 0;
         double totalVolume = 0.0;
 
-        void add(double cost) {
+        void add(double value) {
             count++;
-            totalVolume += cost;
+            totalVolume += value;
         }
     }
 
@@ -363,15 +363,15 @@ public final class NetworkAnalyzer {
         Set<String> inboundPeers = new HashSet<>();
         Set<String> outboundPeers = new HashSet<>();
 
-        void addInbound(double cost, String peer) {
+        void addInbound(double value, String peer) {
             inCount++;
-            inVolume += cost;
+            inVolume += value;
             inboundPeers.add(peer);
         }
 
-        void addOutbound(double cost, String peer) {
+        void addOutbound(double value, String peer) {
             outCount++;
-            outVolume += cost;
+            outVolume += value;
             outboundPeers.add(peer);
         }
 

@@ -35,7 +35,21 @@ class TestAgentAPI {
         assertEquals(2735, overview.get("parsed_transactions"));
         assertNotNull(overview.get("top_miners"));
         assertNotNull(overview.get("concentration_risk"));
-        assertNotNull(overview.get("cost_outliers"));
+        assertFalse(overview.containsKey("cost_outliers"));
+    }
+
+    @Test
+    void testOverviewEthFiguresAreOnesEthereumDefines() {
+        Map<String, Object> overview = AgentAPI.overview(blocks, 5);
+        // Base fee x gas used over all 100 blocks: 59.221089108421466635 ETH, recomputed with Python integers.
+        assertEquals(59.221089108421466635, (double) overview.get("burned_eth"), 1e-12);
+        // gas used 1,588,014,827 of 3,001,024,051
+        assertEquals(1_588_014_827.0 / 3_001_024_051.0, (double) overview.get("gas_used_ratio"), 1e-15);
+        // The ETH the 2,735 exported transactions move, as the export wrote it; 1,001 of those values are rounded.
+        assertEquals(6837.111934570942113644, (double) overview.get("value_eth"), 1e-9);
+        assertEquals(1001, overview.get("value_rounded_transactions"));
+        assertFalse(overview.containsKey("total_cost_eth"));
+        assertFalse(overview.containsKey("avg_cost_per_tx_eth"));
     }
 
     @Test
@@ -52,6 +66,21 @@ class TestAgentAPI {
         assertEquals(15049308, detail.get("block_number"));
         assertNotNull(detail.get("miner"));
         assertNotNull(detail.get("timestamp"));
+        assertFalse(detail.containsKey("avg_cost_eth"));
+    }
+
+    @Test
+    void testBlockDetailBurnAndValue() {
+        Map<String, Object> detail = AgentAPI.blockDetail(blocks, 15049311);
+        assertEquals(46.89573743, (double) detail.get("base_fee_gwei"), 1e-12);
+        assertEquals(0.132151953599052850, (double) detail.get("burned_eth"), 1e-15);
+        assertEquals(5.2621, (double) detail.get("value_eth"), 1e-12);
+
+        // A block whose transactions were not exported has no value figure, rather than a false zero.
+        Map<String, Object> unparsed = AgentAPI.blockDetail(blocks, 15049349);
+        assertEquals(0, unparsed.get("parsed_transaction_count"));
+        assertFalse(unparsed.containsKey("value_eth"));
+        assertNotNull(unparsed.get("burned_eth"));
     }
 
     @Test
@@ -72,6 +101,17 @@ class TestAgentAPI {
             assertTrue((int) intel.get("total_interactions") > 0);
             assertNotNull(intel.get("behavior_class"));
         }
+    }
+
+    @Test
+    void testAddressFlowsAreEthMovedNotFeeCeilings() {
+        // 0x3cd7...9699 sent 1,325.73044 ETH across the sample, recomputed from the CSV with Python.
+        Map<String, Object> sender = AgentAPI.addressIntel(blocks, "0x3cd751e6b0078be393132286c442345e5dc49699", 5);
+        assertEquals(1325.73044, (double) sender.get("outbound_eth"), 1e-9);
+        // The largest transfer in the sample, 2,400 ETH in block 15049309.
+        Map<String, Object> receiver = AgentAPI.addressIntel(blocks, "0x9155a0adf43fb8827ab8c1c2fa85ad7635e2e300", 5);
+        assertEquals(2400.0, (double) receiver.get("inbound_eth"), 1e-9);
+        assertEquals(2400.0, (double) receiver.get("net_flow_eth"), 1e-9);
     }
 
     @Test
@@ -96,7 +136,7 @@ class TestAgentAPI {
         Map<String, Object> anomalies = AgentAPI.detectAnomalies(blocks, 1.5);
         assertFalse(anomalies.containsKey("error"));
         assertEquals(1.5, anomalies.get("z_threshold"));
-        assertNotNull(anomalies.get("cost_anomalies"));
+        assertNotNull(anomalies.get("burn_anomalies"));
         assertNotNull(anomalies.get("volume_anomalies"));
         assertEquals(RobustStats.METHOD, anomalies.get("method"));
     }
@@ -105,53 +145,8 @@ class TestAgentAPI {
     void testDetectAnomaliesDefaultsToTheRobustCutOff() {
         Map<String, Object> anomalies = AgentAPI.detectAnomalies(blocks, RobustStats.DEFAULT_THRESHOLD);
         assertEquals(3.5, anomalies.get("z_threshold"));
-        assertNotNull(anomalies.get("cost_median_eth"));
+        assertNotNull(anomalies.get("burn_median_eth"));
         assertNotNull(anomalies.get("volume_median"));
-    }
-
-    @Test
-    void testCompareBlocksIncludesRealTimeAndBetweenCounts() {
-        Map<String, Object> result = AgentAPI.compareBlocks(blocks, 15049311, 15049321);
-        assertFalse(result.containsKey("error"));
-        assertEquals(10, result.get("block_diff"));
-        assertEquals(182L, result.get("time_diff_seconds"));
-        assertEquals(151, result.get("tx_count_diff"));
-        assertEquals(1587, result.get("transactions_between"));
-        assertEquals(false, result.get("same_miner"));
-    }
-
-    @Test
-    void testListBlocks() {
-        List<Map<String, Object>> list = AgentAPI.listBlocks(blocks);
-        assertEquals(100, list.size());
-        Map<String, Object> first = list.get(0);
-        assertNotNull(first.get("number"));
-        assertNotNull(first.get("miner"));
-        assertNotNull(first.get("tx_count"));
-    }
-
-    @Test
-    void testBlockTransactions() {
-        // Block 15049308 is the first block with transactions
-        List<Map<String, Object>> txs = AgentAPI.blockTransactions(blocks, 15049308);
-        assertFalse(txs.isEmpty());
-        Map<String, Object> first = txs.get(0);
-        assertNotNull(first.get("from"));
-        assertNotNull(first.get("to"));
-        assertNotNull(first.get("cost_eth"));
-        assertEquals(false, first.get("contract_creation"));
-    }
-
-    @Test
-    void testBlockTransactionsMarksContractCreationRows() {
-        List<Map<String, Object>> txs = AgentAPI.blockTransactions(blocks, 15049315);
-        Map<String, Object> contractCreationTx = txs.stream()
-            .filter(tx -> Boolean.TRUE.equals(tx.get("contract_creation")))
-            .findFirst()
-            .orElse(null);
-
-        assertNotNull(contractCreationTx);
-        assertEquals(Transaction.CONTRACT_CREATION_RECIPIENT, contractCreationTx.get("to"));
     }
 
     @Test

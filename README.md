@@ -8,6 +8,8 @@ Analyze Ethereum block and transaction exports privately in the browser, or expl
 2. Explore. Block timelines, address profiles, miner breakdowns, gas analysis, and anomaly detection scored on the median and median absolute deviation, so one extreme block cannot hide another.
 3. Report. `make report` writes a Markdown summary.
 
+Every ETH figure is one Ethereum defines: the value a transaction moves, and the base fee a block burns (base fee × gas used, exact to the wei). A value the export wrote in scientific notation was rounded, and is shown with ≈.
+
 The browser (TypeScript) and the JSON CLI (Java) are two implementations that must give the same answer: `scripts/anomaly_parity.json` is the CLI's anomaly output on the bundled sample, and both test suites must reproduce it within a relative 1e-9. Both count a repeated transaction row once; the sample repeats three transaction rows.
 
 ## Quickstart
@@ -33,7 +35,6 @@ Your own data: run `make ui`, select **Load your CSVs**, and choose both exports
 | `make anomalies THRESHOLD=3.5` | Anomaly analysis JSON (modified z-score, median and MAD) |
 | `make miners` | Unique miner breakdown JSON |
 | `make report` | Writes ethereum-report.md |
-| `make brief` | Action brief |
 | `make snapshot` | Compact JSON snapshot |
 | `make run` | Interactive menu |
 | `make verify` | JUnit + CLI + dependency audit + TypeScript + browser smoke |

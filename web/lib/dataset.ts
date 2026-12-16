@@ -1,7 +1,9 @@
 import { detectAnomalies } from "./anomalies";
 import { formatTimestamp } from "./utils";
+import { weiToEth } from "./wei";
 import type {
   AddressProfile,
+  BlockRecord,
   BlockView,
   Dataset,
   MinerEntry,
@@ -9,11 +11,26 @@ import type {
 } from "./types";
 
 type MutableAddressProfile = AddressProfile & {
+  inboundWei: bigint;
+  outboundWei: bigint;
   counterparties: Map<string, number>;
   activityByBlock: Map<number, number>;
   inbound: (tx: TransactionRecord) => void;
   outbound: (tx: TransactionRecord) => void;
 };
+
+type MutableBlockView = BlockView & {
+  valueWei: bigint;
+  senderCounts: Map<string, number>;
+  receiverCounts: Map<string, number>;
+};
+
+const ZERO = BigInt(0);
+
+/** Base fee x gas used, in wei: what EIP-1559 destroys. Null before London. */
+export function burnedWei(block: Pick<BlockRecord, "baseFeePerGas" | "gasUsed">): bigint | null {
+  return block.baseFeePerGas === null ? null : BigInt(block.baseFeePerGas) * BigInt(block.gasUsed);
+}
 
 export function buildDataset(blocks: BlockView[], transactions: TransactionRecord[]): Dataset {
   const blockMap = new Map<number, BlockView>();
@@ -21,20 +38,32 @@ export function buildDataset(blocks: BlockView[], transactions: TransactionRecor
   const addressMap = new Map<string, MutableAddressProfile>();
   let totalTransactionsMetadata = 0;
   let contractCreations = 0;
-  let largestTransaction: { blockNumber: number; costEth: number } | null = null;
-  let totalMatchedCostEth = 0;
+  let largestTransaction: TransactionRecord | null = null;
+  let totalValueWei = ZERO;
+  let valueRoundedTransactions = 0;
+  let burnedTotalWei: bigint | null = null;
+  let gasUsed = 0;
+  let gasLimit = 0;
 
   blocks.forEach((block) => {
     totalTransactionsMetadata += block.transactionCountMetadata;
-    if (!Number.isSafeInteger(totalTransactionsMetadata)) {
-      throw new RangeError("Block transaction totals exceed the supported numeric range.");
+    gasUsed += block.gasUsed;
+    gasLimit += block.gasLimit;
+    if (!Number.isSafeInteger(totalTransactionsMetadata) || !Number.isSafeInteger(gasLimit)) {
+      throw new RangeError("Block totals exceed the supported numeric range.");
+    }
+    const burned = burnedWei(block);
+    if (burned !== null) {
+      burnedTotalWei = (burnedTotalWei ?? ZERO) + burned;
     }
     minerCounts.set(block.miner, (minerCounts.get(block.miner) || 0) + 1);
-    blockMap.set(block.number, {
+    const view: MutableBlockView = {
       ...block,
+      burnedEth: burned === null ? null : weiToEth(burned),
       parsedTransactionCount: 0,
-      totalCostEth: 0,
-      avgCostEth: 0,
+      valueEth: 0,
+      valueRounded: false,
+      valueWei: ZERO,
       uniqueSenders: 0,
       uniqueReceivers: 0,
       topSenders: [],
@@ -42,30 +71,24 @@ export function buildDataset(blocks: BlockView[], transactions: TransactionRecor
       transactions: [],
       senderCounts: new Map<string, number>(),
       receiverCounts: new Map<string, number>()
-    } as BlockView & {
-      senderCounts: Map<string, number>;
-      receiverCounts: Map<string, number>;
-    });
+    };
+    blockMap.set(block.number, view);
   });
 
   transactions.forEach((tx) => {
-    const block = blockMap.get(tx.blockNumber) as BlockView & {
-      senderCounts: Map<string, number>;
-      receiverCounts: Map<string, number>;
-    };
+    const block = blockMap.get(tx.blockNumber) as MutableBlockView | undefined;
     if (!block) {
       return;
     }
 
     block.transactions.push(tx);
     block.parsedTransactionCount += 1;
-    const nextBlockCost = block.totalCostEth + tx.costEth;
-    const nextDatasetCost = totalMatchedCostEth + tx.costEth;
-    if (!Number.isFinite(nextBlockCost) || !Number.isFinite(nextDatasetCost)) {
-      throw new RangeError("Transaction cost totals exceed the supported numeric range.");
+    block.valueWei += tx.valueWei;
+    block.valueRounded ||= tx.valueRounded;
+    totalValueWei += tx.valueWei;
+    if (tx.valueRounded) {
+      valueRoundedTransactions += 1;
     }
-    block.totalCostEth = nextBlockCost;
-    totalMatchedCostEth = nextDatasetCost;
     block.senderCounts.set(tx.from, (block.senderCounts.get(tx.from) || 0) + 1);
     block.receiverCounts.set(tx.to, (block.receiverCounts.get(tx.to) || 0) + 1);
 
@@ -73,8 +96,8 @@ export function buildDataset(blocks: BlockView[], transactions: TransactionRecor
       contractCreations += 1;
     }
 
-    if (!largestTransaction || tx.costEth > largestTransaction.costEth) {
-      largestTransaction = { blockNumber: tx.blockNumber, costEth: tx.costEth };
+    if (tx.valueWei > (largestTransaction?.valueWei ?? ZERO)) {
+      largestTransaction = tx;
     }
 
     ensureAddressProfile(addressMap, tx.from, tx.blockNumber).outbound(tx);
@@ -85,20 +108,16 @@ export function buildDataset(blocks: BlockView[], transactions: TransactionRecor
 
   const blocksWithParsedTransactions: BlockView[] = [];
   blockMap.forEach((block) => {
-    const mutable = block as BlockView & {
-      senderCounts: Map<string, number>;
-      receiverCounts: Map<string, number>;
-    };
-    mutable.avgCostEth = mutable.parsedTransactionCount
-      ? mutable.totalCostEth / mutable.parsedTransactionCount
-      : 0;
-    mutable.uniqueSenders = mutable.senderCounts.size;
-    mutable.uniqueReceivers = mutable.receiverCounts.size;
-    mutable.topSenders = topEntries(mutable.senderCounts, 4);
-    mutable.topReceivers = topEntries(mutable.receiverCounts, 4);
+    const mutable = block as Partial<MutableBlockView> & BlockView;
+    mutable.valueEth = weiToEth(mutable.valueWei!);
+    mutable.uniqueSenders = mutable.senderCounts!.size;
+    mutable.uniqueReceivers = mutable.receiverCounts!.size;
+    mutable.topSenders = topEntries(mutable.senderCounts!, 4);
+    mutable.topReceivers = topEntries(mutable.receiverCounts!, 4);
     mutable.transactions.sort((left, right) => left.index - right.index);
-    delete (mutable as { senderCounts?: Map<string, number> }).senderCounts;
-    delete (mutable as { receiverCounts?: Map<string, number> }).receiverCounts;
+    delete mutable.valueWei;
+    delete mutable.senderCounts;
+    delete mutable.receiverCounts;
     if (mutable.parsedTransactionCount > 0) {
       blocksWithParsedTransactions.push(mutable);
     }
@@ -106,13 +125,17 @@ export function buildDataset(blocks: BlockView[], transactions: TransactionRecor
 
   const addressProfiles: AddressProfile[] = [];
   addressMap.forEach((profile) => {
+    profile.inboundEth = weiToEth(profile.inboundWei);
+    profile.outboundEth = weiToEth(profile.outboundWei);
+    profile.netFlowEth = weiToEth(profile.inboundWei - profile.outboundWei);
     profile.totalInteractions = profile.inboundCount + profile.outboundCount;
     profile.activeBlocks = profile.activityByBlock.size;
     profile.uniqueCounterparties = profile.counterparties.size;
-    profile.netFlowEth = profile.inboundEth - profile.outboundEth;
     profile.behaviorClass = classifyBehavior(profile);
     profile.topCounterparties = topEntries(profile.counterparties, 6);
     profile.busiestBlocks = topNumericEntries(profile.activityByBlock, 5);
+    delete (profile as Partial<MutableAddressProfile>).inboundWei;
+    delete (profile as Partial<MutableAddressProfile>).outboundWei;
     delete (profile as Partial<MutableAddressProfile>).counterparties;
     delete (profile as Partial<MutableAddressProfile>).activityByBlock;
     delete (profile as Partial<MutableAddressProfile>).inbound;
@@ -130,7 +153,8 @@ export function buildDataset(blocks: BlockView[], transactions: TransactionRecor
   const topMiners = topEntriesWithBlocks(minerCounts, blocksList, 5);
   const blockNumbers = blocksList.map((block) => block.number);
   const txSeries = blocksList.map((block) => block.parsedTransactionCount);
-  const costSeries = blocksList.map((block) => block.totalCostEth);
+  const burnSeries = blocksList.map((block) => block.burnedEth ?? 0);
+  const burnedTotal: bigint | null = burnedTotalWei;
 
   const overview = {
     blocksLoaded: blocksList.length,
@@ -142,7 +166,10 @@ export function buildDataset(blocks: BlockView[], transactions: TransactionRecor
     blockRangeStart: blocksList[0]?.number ?? 0,
     blockRangeEnd: blocksList[blocksList.length - 1]?.number ?? 0,
     avgTransactionsPerBlock: blocksList.length ? totalTransactionsMetadata / blocksList.length : 0,
-    avgCostPerTxEth: transactions.length ? totalMatchedCostEth / transactions.length : 0,
+    gasUsedRatio: gasLimit ? gasUsed / gasLimit : 0,
+    burnedEth: burnedTotal === null ? null : weiToEth(burnedTotal),
+    valueEth: weiToEth(totalValueWei),
+    valueRoundedTransactions,
     blocksWithParsedTransactions: blocksWithParsedTransactions.length,
     topMinerShare: topMiners.length ? topMiners[0].count / blocksList.length : 0
   };
@@ -160,36 +187,31 @@ export function buildDataset(blocks: BlockView[], transactions: TransactionRecor
       .slice(0, 6),
     activeAddresses: addressProfiles.slice(0, 6),
     heaviestSender:
-      addressProfiles.slice().sort((left, right) => right.outboundEth - left.outboundEth)[0] ?? null,
+      addressProfiles
+        .filter((profile) => profile.outboundEth > 0)
+        .sort((left, right) => right.outboundEth - left.outboundEth)[0] ?? null,
     heaviestReceiver:
       addressProfiles
-        .filter((profile) => profile.inboundCount > 0)
+        .filter((profile) => profile.inboundEth > 0)
         .sort((left, right) => right.inboundEth - left.inboundEth)[0] ?? null,
     largestTransaction,
     blockMap,
     addressMap: new Map(addressProfiles.map((profile) => [profile.address, profile])),
     anomalies: detectAnomalies(blocksList),
     txSeries,
-    costSeries,
+    burnSeries,
     blockNumbers
   };
 }
 
-export function parseBlocksToViews(csvBlocks: Array<{
-  number: number;
-  miner: string;
-  timestamp: number;
-  transactionCountMetadata: number;
-}>): BlockView[] {
+export function parseBlocksToViews(csvBlocks: BlockRecord[]): BlockView[] {
   return csvBlocks.map((block) => ({
-    number: block.number,
-    miner: block.miner,
-    timestamp: block.timestamp,
+    ...block,
     displayTimestamp: formatTimestamp(block.timestamp),
-    transactionCountMetadata: block.transactionCountMetadata,
+    burnedEth: null,
     parsedTransactionCount: 0,
-    totalCostEth: 0,
-    avgCostEth: 0,
+    valueEth: 0,
+    valueRounded: false,
     uniqueSenders: 0,
     uniqueReceivers: 0,
     topSenders: [],
@@ -210,6 +232,10 @@ function ensureAddressProfile(
       outboundCount: 0,
       inboundEth: 0,
       outboundEth: 0,
+      inboundWei: ZERO,
+      outboundWei: ZERO,
+      inboundRounded: false,
+      outboundRounded: false,
       firstBlock: blockNumber,
       lastBlock: blockNumber,
       totalInteractions: 0,
@@ -223,7 +249,8 @@ function ensureAddressProfile(
       activityByBlock: new Map<number, number>(),
       inbound(tx: TransactionRecord) {
         this.inboundCount += 1;
-        this.inboundEth += tx.costEth;
+        this.inboundWei += tx.valueWei;
+        this.inboundRounded ||= tx.valueRounded;
         this.firstBlock = Math.min(this.firstBlock, tx.blockNumber);
         this.lastBlock = Math.max(this.lastBlock, tx.blockNumber);
         this.activityByBlock.set(tx.blockNumber, (this.activityByBlock.get(tx.blockNumber) || 0) + 1);
@@ -231,7 +258,8 @@ function ensureAddressProfile(
       },
       outbound(tx: TransactionRecord) {
         this.outboundCount += 1;
-        this.outboundEth += tx.costEth;
+        this.outboundWei += tx.valueWei;
+        this.outboundRounded ||= tx.valueRounded;
         this.firstBlock = Math.min(this.firstBlock, tx.blockNumber);
         this.lastBlock = Math.max(this.lastBlock, tx.blockNumber);
         this.activityByBlock.set(tx.blockNumber, (this.activityByBlock.get(tx.blockNumber) || 0) + 1);

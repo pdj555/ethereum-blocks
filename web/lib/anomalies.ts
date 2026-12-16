@@ -19,10 +19,10 @@ export type Anomaly = {
 
 export type AnomalyReport = {
   threshold: number;
-  cost: Anomaly[];
+  burn: Anomaly[];
   volume: Anomaly[];
-  costMedianEth: number | null;
-  costScaleEth: number | null;
+  burnMedianEth: number | null;
+  burnScaleEth: number | null;
   volumeMedian: number | null;
   volumeScale: number | null;
 };
@@ -77,21 +77,21 @@ function flag(numbers: number[], values: number[], threshold: number): Anomaly[]
 }
 
 /**
- * Average cost per parsed transaction is scored over blocks that have parsed
- * transactions, and only once there are three of them. Transaction volume is scored
- * over every block, from the count the block export reports.
+ * ETH burned (base fee x gas used) is scored over blocks that have a base fee, and
+ * only once there are three of them. Transaction volume is scored over every block,
+ * from the count the block export reports.
  */
 export function detectAnomalies(blocks: BlockView[], threshold = ANOMALY_THRESHOLD): AnomalyReport {
-  const priced = blocks.filter((block) => block.parsedTransactionCount > 0);
-  const costs = priced.map((block) => block.avgCostEth);
+  const burning = blocks.filter((block) => block.burnedEth !== null);
+  const burns = burning.map((block) => block.burnedEth as number);
   const volumes = blocks.map((block) => block.transactionCountMetadata);
-  const scoreCosts = costs.length >= 3;
+  const scoreBurns = burns.length >= 3;
   return {
     threshold,
-    cost: scoreCosts ? flag(priced.map((block) => block.number), costs, threshold) : [],
+    burn: scoreBurns ? flag(burning.map((block) => block.number), burns, threshold) : [],
     volume: flag(blocks.map((block) => block.number), volumes, threshold),
-    costMedianEth: scoreCosts ? median(costs) : null,
-    costScaleEth: scoreCosts ? robustScale(costs) : null,
+    burnMedianEth: scoreBurns ? median(burns) : null,
+    burnScaleEth: scoreBurns ? robustScale(burns) : null,
     volumeMedian: volumes.length ? median(volumes) : null,
     volumeScale: volumes.length ? robustScale(volumes) : null
   };

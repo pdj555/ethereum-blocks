@@ -224,14 +224,15 @@
         "total_transactions_metadata",
         "parsed_transactions",
         "blocks_with_parsed_tx",
-        "total_cost_eth",
         "avg_tx_per_block",
-        "avg_cost_per_tx_eth",
+        "gas_used_ratio",
+        "burned_eth",
+        "value_eth",
+        "value_rounded_transactions",
         "block_range_start",
         "block_range_end",
         "top_miners",
-        "concentration_risk",
-        "cost_outliers"
+        "concentration_risk"
       ],
       "properties": {
         "blocks_loaded": {
@@ -254,14 +255,28 @@
           "type": "integer",
           "minimum": 0
         },
-        "total_cost_eth": {
-          "type": "number"
-        },
         "avg_tx_per_block": {
           "type": "number"
         },
-        "avg_cost_per_tx_eth": {
-          "type": "number"
+        "gas_used_ratio": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "burned_eth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "value_eth": {
+          "type": "number",
+          "minimum": 0
+        },
+        "value_rounded_transactions": {
+          "type": "integer",
+          "minimum": 0
         },
         "block_range_start": {
           "type": "integer"
@@ -315,34 +330,6 @@
               ]
             }
           }
-        },
-        "cost_outliers": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "block",
-              "avg_cost_eth",
-              "tx_count",
-              "z_score"
-            ],
-            "properties": {
-              "block": {
-                "type": "integer"
-              },
-              "avg_cost_eth": {
-                "type": "number"
-              },
-              "tx_count": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "z_score": {
-                "type": "number"
-              }
-            }
-          }
         }
       }
     },
@@ -354,8 +341,11 @@
         "miner",
         "timestamp",
         "transaction_count_metadata",
-        "parsed_transaction_count",
-        "avg_cost_eth"
+        "gas_used",
+        "gas_limit",
+        "base_fee_gwei",
+        "burned_eth",
+        "parsed_transaction_count"
       ],
       "properties": {
         "block_number": {
@@ -371,21 +361,35 @@
           "type": "integer",
           "minimum": 0
         },
+        "gas_used": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "gas_limit": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "base_fee_gwei": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "burned_eth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
         "parsed_transaction_count": {
           "type": "integer",
           "minimum": 0
         },
-        "avg_cost_eth": {
-          "type": "number"
-        },
-        "total_cost_eth": {
-          "type": "number"
-        },
-        "max_tx_cost_eth": {
-          "type": "number"
-        },
-        "min_tx_cost_eth": {
-          "type": "number"
+        "value_eth": {
+          "type": "number",
+          "minimum": 0
         },
         "unique_senders": {
           "type": "integer",
@@ -767,14 +771,14 @@
       "required": [
         "method",
         "z_threshold",
-        "cost_anomalies",
+        "burn_anomalies",
         "volume_anomalies"
       ],
       "properties": {
-        "cost_median_eth": {
+        "burn_median_eth": {
           "type": "number"
         },
-        "cost_scale_eth": {
+        "burn_scale_eth": {
           "type": "number"
         },
         "method": {
@@ -784,14 +788,14 @@
           "type": "number",
           "exclusiveMinimum": 0
         },
-        "cost_anomalies": {
+        "burn_anomalies": {
           "type": "array",
           "items": {
             "type": "object",
             "additionalProperties": false,
             "required": [
               "block",
-              "avg_cost_eth",
+              "burned_eth",
               "z_score",
               "direction"
             ],
@@ -799,8 +803,9 @@
               "block": {
                 "type": "integer"
               },
-              "avg_cost_eth": {
-                "type": "number"
+              "burned_eth": {
+                "type": "number",
+                "minimum": 0
               },
               "z_score": {
                 "type": "number"
