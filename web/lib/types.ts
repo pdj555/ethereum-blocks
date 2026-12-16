@@ -49,8 +49,9 @@ export type AddressProfile = {
   outboundCount: number;
   inboundEth: number;
   outboundEth: number;
-  /** At least one of the values behind these totals was rounded by the export. */
-  valueRounded: boolean;
+  /** At least one value behind the inbound or outbound total was rounded by the export. */
+  inboundRounded: boolean;
+  outboundRounded: boolean;
   firstBlock: number;
   lastBlock: number;
   totalInteractions: number;

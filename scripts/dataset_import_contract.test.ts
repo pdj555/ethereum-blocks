@@ -203,11 +203,21 @@ test("transaction values sum exactly, past the precision of a double", () => {
 });
 
 test("a value written in scientific notation counts, flagged as rounded", () => {
-  const dataset = createDatasetFromCsv(blockRow(), transactionRow({ value: "2.40E+21", to: sender }));
-  assert.equal(dataset.overview.valueEth, 2400);
+  const receiver = "0x3333333333333333333333333333333333333333";
+  const rows = [
+    transactionRow({ value: "2.40E+21", to: receiver }),
+    transactionRow({ value: "1000000000000000000", to: sender, index: 1 })
+  ];
+  const dataset = createDatasetFromCsv(blockRow(), rows.join("\n"));
+  assert.equal(dataset.overview.valueEth, 2401);
   assert.equal(dataset.overview.valueRoundedTransactions, 1);
   assert.equal(dataset.largestTransaction?.valueRounded, true);
-  assert.equal(dataset.heaviestReceiver?.valueRounded, true);
+  // Only the direction a rounded value moved in is approximate.
+  const profile = dataset.addressMap.get(sender)!;
+  assert.equal(profile.outboundRounded, true);
+  assert.equal(profile.inboundRounded, false);
+  assert.equal(dataset.addressMap.get(receiver)?.inboundRounded, true);
+  assert.equal(dataset.addressMap.get(receiver)?.outboundRounded, false);
 });
 
 test("transactions are typed by recipient and input data", () => {

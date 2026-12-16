@@ -234,7 +234,8 @@ function ensureAddressProfile(
       outboundEth: 0,
       inboundWei: ZERO,
       outboundWei: ZERO,
-      valueRounded: false,
+      inboundRounded: false,
+      outboundRounded: false,
       firstBlock: blockNumber,
       lastBlock: blockNumber,
       totalInteractions: 0,
@@ -249,7 +250,7 @@ function ensureAddressProfile(
       inbound(tx: TransactionRecord) {
         this.inboundCount += 1;
         this.inboundWei += tx.valueWei;
-        this.valueRounded ||= tx.valueRounded;
+        this.inboundRounded ||= tx.valueRounded;
         this.firstBlock = Math.min(this.firstBlock, tx.blockNumber);
         this.lastBlock = Math.max(this.lastBlock, tx.blockNumber);
         this.activityByBlock.set(tx.blockNumber, (this.activityByBlock.get(tx.blockNumber) || 0) + 1);
@@ -258,7 +259,7 @@ function ensureAddressProfile(
       outbound(tx: TransactionRecord) {
         this.outboundCount += 1;
         this.outboundWei += tx.valueWei;
-        this.valueRounded ||= tx.valueRounded;
+        this.outboundRounded ||= tx.valueRounded;
         this.firstBlock = Math.min(this.firstBlock, tx.blockNumber);
         this.lastBlock = Math.max(this.lastBlock, tx.blockNumber);
         this.activityByBlock.set(tx.blockNumber, (this.activityByBlock.get(tx.blockNumber) || 0) + 1);

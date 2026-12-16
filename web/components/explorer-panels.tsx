@@ -412,9 +412,12 @@ function AddressResult({
       <div className={`result-body${swapping ? " is-swapping" : ""}`}>
         <div className="stat-grid">
           <Stat label="Touches" value={formatInteger(profile.totalInteractions)} />
-          <Stat label="Received" value={formatValue(profile.inboundEth, profile.valueRounded)} />
-          <Stat label="Sent" value={formatValue(profile.outboundEth, profile.valueRounded)} />
-          <Stat label="Net flow" value={formatValue(profile.netFlowEth, profile.valueRounded, true)} />
+          <Stat label="Received" value={formatValue(profile.inboundEth, profile.inboundRounded)} />
+          <Stat label="Sent" value={formatValue(profile.outboundEth, profile.outboundRounded)} />
+          <Stat
+            label="Net flow"
+            value={formatValue(profile.netFlowEth, profile.inboundRounded || profile.outboundRounded, true)}
+          />
         </div>
         <div className="detail-grid">
           <DetailBlock
