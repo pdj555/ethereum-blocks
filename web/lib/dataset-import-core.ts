@@ -2,12 +2,11 @@ import { buildDataset, parseBlocksToViews } from "./dataset";
 import { CsvParseLimitError, visitCsvRecords } from "./parser";
 import type { BlockRecord, Dataset, TransactionRecord } from "./types";
 import { looksLikeAddress } from "./utils";
+import { parseWei, weiToEth } from "./wei";
 
 export const MAX_CSV_COLUMNS = 64;
 export const MAX_BLOCK_RECORDS = 25_000;
 export const MAX_TRANSACTION_RECORDS = 100_000;
-export const MAX_GAS_LIMIT = 1_000_000_000;
-export const MAX_GAS_PRICE_WEI = 1_000_000_000_000_000;
 
 export class DatasetImportError extends Error {
   constructor(message: string) {
@@ -69,9 +68,29 @@ export function createDatasetFromCsv(blocksCsv: string, transactionsCsv: string)
           `Blocks CSV row ${rowNumber} makes the transaction-count total too large. Export a smaller block slice and retry.`
         );
       }
+      const gasLimit = parseNonNegativeSafeInteger(row[14]);
+      const gasUsed = parseNonNegativeSafeInteger(row[15]);
+      if (gasLimit === null || gasUsed === null) {
+        throw new DatasetImportError(
+          `Blocks CSV row ${rowNumber} has an invalid gas limit or gas used. Export the block data again and retry.`
+        );
+      }
+      if (gasUsed > gasLimit) {
+        throw new DatasetImportError(
+          `Blocks CSV row ${rowNumber} uses more gas than its gas limit. Export the block data again and retry.`
+        );
+      }
+      // The base fee column exists from the London fork on; older exports leave it out.
+      const baseFeeText = (row[18] ?? "").trim();
+      const baseFeePerGas = baseFeeText ? parseNonNegativeSafeInteger(baseFeeText) : null;
+      if (baseFeeText && baseFeePerGas === null) {
+        throw new DatasetImportError(
+          `Blocks CSV row ${rowNumber} has an invalid base fee. Export the block data again and retry.`
+        );
+      }
 
       blockNumbers.add(blockNumber);
-      blocks.push({ number: blockNumber, miner, timestamp, transactionCountMetadata });
+      blocks.push({ number: blockNumber, miner, timestamp, transactionCountMetadata, gasLimit, gasUsed, baseFeePerGas });
     }
   );
 
@@ -84,16 +103,15 @@ export function createDatasetFromCsv(blocksCsv: string, transactionsCsv: string)
   // copy counts and later ones are dropped, as the Java CLI does, so both engines see
   // the same transactions.
   const seenTransactions = new Set<string>();
-  let matchedCostTotal = 0;
   const transactionRecordCount = readRecords(
     transactionsCsv,
     "Transactions CSV",
     "transaction",
     MAX_TRANSACTION_RECORDS,
     (row, rowNumber) => {
-      if (row.length < 10) {
+      if (row.length < 11) {
         throw new DatasetImportError(
-          `Transactions CSV row ${rowNumber} needs at least 10 columns. Export the transaction data again and retry.`
+          `Transactions CSV row ${rowNumber} needs at least 11 columns. Export the transaction data again and retry.`
         );
       }
 
@@ -123,23 +141,10 @@ export function createDatasetFromCsv(blocksCsv: string, transactionsCsv: string)
         );
       }
 
-      const gasLimit = parseGasQuantity(
-        row[8],
-        MAX_GAS_LIMIT,
-        `Transactions CSV row ${rowNumber}`,
-        "gas limit"
-      );
-      const gasPrice = parseGasQuantity(
-        row[9],
-        MAX_GAS_PRICE_WEI,
-        `Transactions CSV row ${rowNumber}`,
-        "gas price"
-      );
-      const gasProduct = gasLimit * gasPrice;
-      const costEth = gasProduct / 1e18;
-      if (!Number.isFinite(gasProduct) || !Number.isFinite(costEth) || costEth < 0) {
+      const value = parseWei(row[7]);
+      if (value === null) {
         throw new DatasetImportError(
-          `Transactions CSV row ${rowNumber} has a gas-cost product outside the supported numeric range. Export a smaller transaction slice and retry.`
+          `Transactions CSV row ${rowNumber} has an invalid value: it must be a whole number of wei. Export the transaction data again and retry.`
         );
       }
 
@@ -151,22 +156,18 @@ export function createDatasetFromCsv(blocksCsv: string, transactionsCsv: string)
         return;
       }
       seenTransactions.add(transactionKey);
-      matchedCostTotal += costEth;
-      if (!Number.isFinite(matchedCostTotal)) {
-        throw new DatasetImportError(
-          `Transactions CSV row ${rowNumber} makes the transaction-cost total too large. Export a smaller transaction slice and retry.`
-        );
-      }
 
+      const input = row[10].trim();
       transactions.push({
         blockNumber,
         index,
         from,
         to: rawTo || "contract_creation",
         contractCreation: !rawTo,
-        gasLimit,
-        gasPrice,
-        costEth
+        kind: !rawTo ? "create" : input === "" || input === "0x" ? "transfer" : "call",
+        valueWei: value.wei,
+        valueEth: weiToEth(value.wei),
+        valueRounded: value.rounded
       });
     }
   );
@@ -224,30 +225,4 @@ function parseNonNegativeSafeInteger(value: string): number | null {
   }
   const parsed = Number(normalized);
   return Number.isSafeInteger(parsed) ? parsed : null;
-}
-
-function parseGasQuantity(
-  value: string,
-  maximum: number,
-  rowLabel: string,
-  fieldLabel: "gas limit" | "gas price"
-): number {
-  const normalized = value.trim();
-  if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(normalized)) {
-    throw new DatasetImportError(
-      `${rowLabel} has an invalid ${fieldLabel}. Export the transaction data again and retry.`
-    );
-  }
-  const parsed = Number(normalized);
-  if (!Number.isSafeInteger(parsed) || parsed < 0) {
-    throw new DatasetImportError(
-      `${rowLabel} has an invalid ${fieldLabel}. Export the transaction data again and retry.`
-    );
-  }
-  if (parsed > maximum) {
-    throw new DatasetImportError(
-      `${rowLabel} ${fieldLabel} exceeds the supported maximum of ${maximum.toLocaleString("en-US")}. Export a smaller transaction slice and retry.`
-    );
-  }
-  return parsed;
 }

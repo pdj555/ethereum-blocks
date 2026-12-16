@@ -56,6 +56,8 @@ make cli-smoke
 
 Behavior changes from earlier versions:
 
+- ETH figures used to be "cost": gas limit × gas price, a fee ceiling that no one paid or moved. Address flows credited receivers with their senders' ceilings. `total_cost_eth`, `avg_cost_per_tx_eth`, `cost_outliers`, `avg_cost_eth`, `max_tx_cost_eth`, `min_tx_cost_eth`, `cost_anomalies`, `cost_median_eth` and `cost_scale_eth` are gone. The overview and `block` now report `burned_eth` (base fee × gas used, from each block's own row), `gas_used_ratio`, and `value_eth` (what the exported transactions move); a block also reports `gas_used`, `gas_limit` and `base_fee_gwei`. `inbound_eth`, `outbound_eth`, `net_flow_eth` and the network's volumes are ETH value moved. `anomalies` scores ETH burned per block (`burn_anomalies`, `burn_median_eth`, `burn_scale_eth`). `value_rounded_transactions` counts values the export wrote in scientific notation.
+- `brief` is removed: every signal in it rested on the fee ceiling.
 - Failed commands used to exit `0` and, under `--json`, print `{"error": "<text>"}`. They now exit nonzero, with the error shape above under `--json` and one line on stderr in text mode. So `make block N=<unknown>`, `make address` with a malformed address, and `make anomalies` with a bad threshold fail.
 - `report` with no file used to write `ethereum-report.md` into the working directory. It now writes nothing to disk: it prints the Markdown, or returns it as `markdown` under `--json`. `make report` still writes `ethereum-report.md`, because it names the file.
 - `--json` used to work only before the command.

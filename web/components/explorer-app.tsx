@@ -302,12 +302,10 @@ export function ExplorerApp() {
       return null;
     }
     const txTotal = dataset.txSeries.reduce((sum, value) => sum + value, 0);
-    const costTotal = dataset.costSeries.reduce((sum, value) => sum + value, 0);
     return {
       txTotal,
-      costTotal,
       txPeak: dataset.txSeries.reduce((highest, value) => Math.max(highest, value), 0),
-      costPeak: dataset.costSeries.reduce((highest, value) => Math.max(highest, value), 0)
+      burnPeak: dataset.burnSeries.reduce((highest, value) => Math.max(highest, value), 0)
     };
   }, [dataset]);
 
@@ -396,10 +394,10 @@ export function ExplorerApp() {
                   onSelect={(blockNumber) => handleJump("block", String(blockNumber))}
                 />
                 <SparkChart
-                  values={dataset.costSeries}
+                  values={dataset.burnSeries}
                   blockNumbers={dataset.blockNumbers}
-                  label="Block cost / ETH"
-                  valueLabel={`${formatEth(chartValues.costTotal)} total · peak ${formatEth(chartValues.costPeak)}`}
+                  label="Burned / ETH"
+                  valueLabel={`${dataset.overview.burnedEth === null ? "—" : formatEth(dataset.overview.burnedEth)} total · peak ${formatEth(chartValues.burnPeak)}`}
                   formatHover={(value, blockNumber) =>
                     blockNumber ? `Block ${blockNumber} · ${formatEth(value)}` : formatEth(value)
                   }

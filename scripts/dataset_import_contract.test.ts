@@ -19,39 +19,70 @@ import type { TransactionRecord } from "../web/lib/types";
 const miner = "0x1111111111111111111111111111111111111111";
 const sender = "0x2222222222222222222222222222222222222222";
 
-function blockRow(number = 900000): string {
-  const fields = Array(18).fill("");
+function blockRow(number = 900000, { gasUsed = "15000000", baseFee = "10000000000" } = {}): string {
+  const fields = Array(19).fill("");
   fields[0] = String(number);
   fields[9] = miner;
+  fields[14] = "30000000";
+  fields[15] = gasUsed;
   fields[16] = "1700000000";
   fields[17] = "1";
+  fields[18] = baseFee;
   return fields.join(",");
 }
 
 function transactionRow({
   blockNumber = 900000,
-  gasLimit = "21000",
-  gasPrice = "1000000000",
-  to = ""
+  index = 0,
+  value = "0",
+  to = "",
+  input = "0x"
 }: {
   blockNumber?: number;
-  gasLimit?: string;
-  gasPrice?: string;
+  index?: number;
+  value?: string;
   to?: string;
+  input?: string;
 } = {}): string {
   return [
     "0xhash",
     "21000",
     "0xblockhash",
     String(blockNumber),
-    "0",
+    String(index),
     sender,
     to,
-    "0",
-    gasLimit,
-    gasPrice
+    value,
+    "21000",
+    "1000000000",
+    input
   ].join(",");
 }
+
+function transaction(overrides: Partial<TransactionRecord> = {}): TransactionRecord {
+  return {
+    blockNumber: 900000,
+    index: 0,
+    from: sender,
+    to: "contract_creation",
+    contractCreation: true,
+    kind: "create",
+    valueWei: BigInt(0),
+    valueEth: 0,
+    valueRounded: false,
+    ...overrides
+  };
+}
+
+const block = {
+  number: 900000,
+  miner,
+  timestamp: 1700000000,
+  transactionCountMetadata: 1,
+  gasLimit: 30000000,
+  gasUsed: 15000000,
+  baseFeePerGas: 10000000000
+};
 
 test("CSV grammar preserves delimiter-only and quoted-empty records", () => {
   assert.deepEqual(parseCsvRecords(",,,,,,,,,\n\"\"\n\n"), [
@@ -125,75 +156,110 @@ test("an empty transaction file remains actionable", () => {
   );
 });
 
-for (const [label, gasLimit, gasPrice] of [
-  ["fractional gas limit", "21000.5", "1000000000"],
-  ["non-decimal gas limit", "0x5208", "1000000000"],
-  ["unsafe gas price", "21000", "9007199254740992"]
+test("a block burns its base fee times the gas it used, to the wei", () => {
+  const dataset = createDatasetFromCsv(blockRow(), transactionRow());
+  // 15,000,000 gas x 10 gwei = 0.15 ETH.
+  assert.equal(dataset.overview.burnedEth, 0.15);
+  assert.equal(dataset.overview.gasUsedRatio, 0.5);
+  assert.equal(dataset.blockMap.get(900000)?.burnedEth, 0.15);
+});
+
+test("a block from before London burns nothing", () => {
+  const dataset = createDatasetFromCsv(blockRow(900000, { baseFee: "" }), transactionRow());
+  assert.equal(dataset.overview.burnedEth, null);
+  assert.equal(dataset.blockMap.get(900000)?.burnedEth, null);
+});
+
+for (const [label, row, message] of [
+  ["gas used above the gas limit", blockRow(900000, { gasUsed: "30000001" }), /uses more gas than its gas limit/],
+  ["a fractional gas count", blockRow(900000, { gasUsed: "1.5" }), /invalid gas limit or gas used/],
+  ["a negative base fee", blockRow(900000, { baseFee: "-1" }), /invalid base fee/]
 ] as const) {
-  test(`rejects ${label}`, () => {
+  test(`rejects a block with ${label}`, () => {
     assert.throws(
-      () => createDatasetFromCsv(blockRow(), transactionRow({ gasLimit, gasPrice })),
-      (error: unknown) =>
-        error instanceof DatasetImportError &&
-        /invalid gas (limit|price).*Export the transaction data again and retry\./.test(error.message)
+      () => createDatasetFromCsv(row, transactionRow()),
+      (error: unknown) => error instanceof DatasetImportError && message.test(error.message)
     );
   });
 }
 
-test("rejects gas quantities beyond the explicit import bound", () => {
-  assert.throws(
-    () => createDatasetFromCsv(blockRow(), transactionRow({ gasLimit: "1000000001" })),
-    (error: unknown) =>
-      error instanceof DatasetImportError &&
-      /gas limit exceeds the supported maximum.*Export a smaller transaction slice and retry\./.test(
-        error.message
-      )
+for (const value of ["1.5", "0x10", "-1", "1e-1", "1".repeat(79), "NaN"]) {
+  test(`rejects a transaction value of ${value.length > 12 ? "79 digits" : value}`, () => {
+    assert.throws(
+      () => createDatasetFromCsv(blockRow(), transactionRow({ value })),
+      (error: unknown) =>
+        error instanceof DatasetImportError && /invalid value: it must be a whole number of wei/.test(error.message)
+    );
+  });
+}
+
+test("transaction values sum exactly, past the precision of a double", () => {
+  // 2^53 + 1 wei twice: a Number sum would lose the odd wei.
+  const value = "9007199254740993";
+  const rows = [transactionRow({ value, to: sender }), transactionRow({ value, to: sender, index: 1 })];
+  const dataset = createDatasetFromCsv(blockRow(), rows.join("\n"));
+  assert.equal(dataset.overview.valueRoundedTransactions, 0);
+  assert.equal(dataset.overview.valueEth, 0.018014398509481986);
+});
+
+test("a value written in scientific notation counts, flagged as rounded", () => {
+  const dataset = createDatasetFromCsv(blockRow(), transactionRow({ value: "2.40E+21", to: sender }));
+  assert.equal(dataset.overview.valueEth, 2400);
+  assert.equal(dataset.overview.valueRoundedTransactions, 1);
+  assert.equal(dataset.largestTransaction?.valueRounded, true);
+  assert.equal(dataset.heaviestReceiver?.valueRounded, true);
+});
+
+test("transactions are typed by recipient and input data", () => {
+  const rows = [
+    transactionRow({ to: sender, input: "0x", index: 0 }),
+    transactionRow({ to: sender, input: "0xa9059cbb", index: 1 }),
+    transactionRow({ to: "", input: "0x6080", index: 2 })
+  ];
+  const dataset = createDatasetFromCsv(blockRow(), rows.join("\n"));
+  assert.deepEqual(
+    dataset.blockMap.get(900000)?.transactions.map((tx) => tx.kind),
+    ["transfer", "call", "create"]
   );
 });
 
-test("accepts integer-valued decimal scientific notation used by the bundled export", () => {
-  const dataset = createDatasetFromCsv(blockRow(), transactionRow({ gasPrice: "1.35E+11" }));
-  assert.equal(dataset.overview.parsedTransactions, 1);
-  assert.ok(Number.isFinite(dataset.largestTransaction?.costEth));
+test("zero-value activity names no heaviest sender, receiver, or largest transaction", () => {
+  const dataset = buildDataset(parseBlocksToViews([block]), [transaction()]);
+  assert.equal(dataset.heaviestSender, null);
+  assert.equal(dataset.heaviestReceiver, null);
+  assert.equal(dataset.largestTransaction, null);
 });
 
-test("contract-only activity has no heaviest receiver", () => {
-  const blocks = parseBlocksToViews([
-    { number: 900000, miner, timestamp: 1700000000, transactionCountMetadata: 1 }
-  ]);
-  const transaction: TransactionRecord = {
-    blockNumber: 900000,
-    index: 0,
-    from: sender,
-    to: "contract_creation",
-    contractCreation: true,
-    gasLimit: 21000,
-    gasPrice: 1_000_000_000,
-    costEth: 0.000021
-  };
-  const dataset = buildDataset(blocks, [transaction]);
+test("contract creations move value out but credit no receiver", () => {
+  const valueWei = BigInt("1000000000000000000");
+  const dataset = buildDataset(parseBlocksToViews([block]), [transaction({ valueWei, valueEth: 1 })]);
   assert.equal(dataset.heaviestSender?.address, sender);
+  assert.equal(dataset.heaviestSender?.outboundEth, 1);
   assert.equal(dataset.heaviestReceiver, null);
 });
 
-test("dataset aggregation refuses non-finite transaction totals", () => {
-  const blocks = parseBlocksToViews([
-    { number: 900000, miner, timestamp: 1700000000, transactionCountMetadata: 2 }
-  ]);
-  const transaction: TransactionRecord = {
-    blockNumber: 900000,
-    index: 0,
-    from: sender,
-    to: "contract_creation",
-    contractCreation: true,
-    gasLimit: 1,
-    gasPrice: 1,
-    costEth: Number.MAX_VALUE
-  };
-  assert.throws(
-    () => buildDataset(blocks, [transaction, { ...transaction, index: 1 }]),
-    /Transaction cost totals exceed the supported numeric range/
-  );
+test("the bundled sample matches figures computed independently from the CSV", () => {
+  const read = (name: string) => readFileSync(resolve(process.cwd(), name), "utf8");
+  const dataset = createDatasetFromCsv(read("ethereumP1data.csv"), read("ethereumtransactions1.csv"));
+  const { overview } = dataset;
+  // Sum over 100 blocks of base fee x gas used: 59,221,089,108,421,466,635 wei.
+  assert.equal(overview.burnedEth, 59.221089108421466635);
+  assert.equal(overview.gasUsedRatio, 1588014827 / 3001024051);
+  assert.equal(overview.valueEth, 6837.111934570942113644);
+  assert.equal(overview.valueRoundedTransactions, 1001);
+
+  const sample = dataset.blockMap.get(15049311)!;
+  assert.equal(sample.burnedEth, 0.13215195359905285);
+  assert.equal(sample.valueEth, 5.2621);
+
+  const kinds = { transfer: 0, call: 0, create: 0 };
+  dataset.blockMap.forEach((view) => view.transactions.forEach((tx) => (kinds[tx.kind] += 1)));
+  assert.deepEqual(kinds, { transfer: 806, call: 1925, create: 4 });
+
+  assert.equal(dataset.largestTransaction?.valueEth, 2400);
+  assert.equal(dataset.largestTransaction?.blockNumber, 15049309);
+  assert.equal(dataset.heaviestReceiver?.address, "0x9155a0adf43fb8827ab8c1c2fa85ad7635e2e300");
+  assert.equal(dataset.heaviestSender?.address, "0x25eaff5b179f209cf186b1cdcbfa463a69df4c45");
 });
 
 test("chart series are downsampled to a fixed display bound with endpoints", () => {
@@ -219,12 +285,12 @@ test("browser anomaly scores match the CLI on the bundled sample", () => {
   assert.equal(ANOMALY_THRESHOLD, cli.z_threshold);
   const close = (actual: number | null, expected: number) =>
     assert.ok(actual !== null && Math.abs(actual - expected) <= 1e-9 * Math.max(1, Math.abs(expected)));
-  close(report.costMedianEth, cli.cost_median_eth);
-  close(report.costScaleEth, cli.cost_scale_eth);
+  close(report.burnMedianEth, cli.burn_median_eth);
+  close(report.burnScaleEth, cli.burn_scale_eth);
   close(report.volumeMedian, cli.volume_median);
   close(report.volumeScale, cli.volume_scale);
   for (const [mine, theirs] of [
-    [report.cost, cli.cost_anomalies],
+    [report.burn, cli.burn_anomalies],
     [report.volume, cli.volume_anomalies]
   ] as const) {
     assert.deepEqual(

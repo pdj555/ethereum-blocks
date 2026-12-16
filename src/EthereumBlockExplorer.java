@@ -285,7 +285,6 @@ public class EthereumBlockExplorer {
         try {
             switch (command) {
                 case "dashboard":
-                case "brief":
                 case "snapshot":
                 case "report":
                 case "block":
@@ -327,12 +326,6 @@ public class EthereumBlockExplorer {
                         return outputResult(AgentAPI.overview(blocks, 10));
                     }
                     Insights.printDashboard(blocks, 5);
-                    break;
-                case "brief":
-                    if (jsonMode) {
-                        return outputResult(AgentAPI.overview(blocks, 5));
-                    }
-                    Insights.printActionBrief(blocks, 5);
                     break;
                 case "snapshot":
                     return outputResult(AgentAPI.agentSnapshot(blocks));
@@ -616,25 +609,19 @@ public class EthereumBlockExplorer {
             System.out.println("Miner Address: " + block.getMiner());
             System.out.println("Timestamp: " + block.getDate());
             System.out.println("Transaction Count: " + block.getTransactionCount());
-            System.out.printf(Locale.ROOT, "Average Transaction Cost: %.8f ETH\n", block.avgTransactionCost());
+            System.out.printf(Locale.ROOT, "Gas Used: %d of %d (%.2f%%)\n", block.getGasUsed(), block.getGasLimit(),
+                block.getGasLimit() == 0 ? 0.0 : 100.0 * block.getGasUsed() / block.getGasLimit());
+            if (block.getBaseFeePerGas() != null) {
+                System.out.printf(Locale.ROOT, "Base Fee: %.9f gwei\n", Wei.toGwei(block.getBaseFeePerGas()));
+                System.out.printf(Locale.ROOT, "Burned: %.18f ETH\n", Wei.toEth(block.burnedWei()));
+            }
+            ArrayList<Transaction> txs = block.getTransactions();
+            if (!txs.isEmpty()) {
+                System.out.printf(Locale.ROOT, "Value Moved by %d Exported Transactions: %.8f ETH\n", txs.size(), Wei.toEth(block.valueWei()));
+            }
             System.out.println("=========================");
         } else {
             System.out.println("\nNo block numbered " + blockNum + " was found in " + Blocks.DEFAULT_BLOCKS_FILE + ". Try a known block such as 15049311.");
-        }
-    }
-
-    private static void printBlockTransactions(int blockNum) throws IOException {
-        Blocks block = Blocks.getBlockByNumber(blockNum);
-        if (block != null) {
-            ArrayList<Transaction> txs = block.getTransactions();
-            System.out.println("\n===== TRANSACTIONS FOR BLOCK " + blockNum + " =====");
-            for (Transaction t : txs) {
-                System.out.printf(Locale.ROOT, "  [%d] %s -> %s (%.8f ETH)\n",
-                    t.getIndex(), t.getFromAddress(), t.getToAddress(), t.transactionCost());
-            }
-            System.out.println("Total: " + txs.size() + " transactions");
-        } else {
-            System.out.println("No block numbered " + blockNum + " was found in " + Blocks.DEFAULT_BLOCKS_FILE + ". Try a known block such as 15049311.");
         }
     }
 
@@ -649,119 +636,12 @@ public class EthereumBlockExplorer {
         }
     }
 
-    private static void viewTransactionsByBlock() {
-        System.out.print("\nEnter a block number from the loaded dataset: ");
-        try {
-            int blockNum = Integer.parseInt(readLine());
-            Blocks block = Blocks.getBlockByNumber(blockNum);
-            if (block != null) {
-                ArrayList<Transaction> transactions = block.getTransactions();
-                System.out.println("\n===== TRANSACTIONS FOR BLOCK " + blockNum + " =====");
-                System.out.println("Total transactions: " + transactions.size());
-                if (!transactions.isEmpty()) {
-                    int shown = Math.min(10, transactions.size());
-                    if (transactions.size() > shown) {
-                        System.out.println("Showing the first " + shown + " transactions.");
-                    }
-                    for (int i = 0; i < shown; i++) {
-                        System.out.println(transactions.get(i));
-                    }
-                }
-            } else {
-                System.out.println("\nNo block numbered " + blockNum + " was found in " + Blocks.DEFAULT_BLOCKS_FILE + ". Try a known block such as 15049311.");
-            }
-        } catch (NumberFormatException e) {
-            System.out.println("\nEnter a numeric block number such as 15049311.");
-        } catch (Exception e) {
-            printInteractiveError("Could not load block transactions", "Try a known block such as 15049311 or rerun 'make help'", e);
-        }
-    }
-
-    private static void calculateAverageTransactionCost() {
-        System.out.print("\nEnter a block number from the loaded dataset: ");
-        try {
-            int blockNum = Integer.parseInt(readLine());
-            Blocks block = Blocks.getBlockByNumber(blockNum);
-            if (block != null) {
-                System.out.printf(Locale.ROOT, "\nAverage transaction cost for Block %d: %.8f ETH\n", blockNum, block.avgTransactionCost());
-            } else {
-                System.out.println("\nNo block numbered " + blockNum + " was found in " + Blocks.DEFAULT_BLOCKS_FILE + ". Try a known block such as 15049311.");
-            }
-        } catch (NumberFormatException e) {
-            System.out.println("\nEnter a numeric block number such as 15049311.");
-        } catch (Exception e) {
-            printInteractiveError("Could not calculate the average transaction cost", "Try a known block such as 15049311 or rerun 'make help'", e);
-        }
-    }
-
-    private static void viewUniqueMiners() {
-        System.out.println("\n===== MINER BREAKDOWN =====");
-        try {
-            System.out.println(Blocks.calUniqMiners());
-        } catch (Exception e) {
-            printInteractiveError("Could not build the miner breakdown", "Rerun the explorer or see 'make help'", e);
-        }
-    }
-
-    private static void compareBlocks() {
-        try {
-            System.out.print("\nEnter first block number: ");
-            int block1Num = Integer.parseInt(readLine());
-            System.out.print("Enter second block number: ");
-            int block2Num = Integer.parseInt(readLine());
-
-            Blocks block1 = Blocks.getBlockByNumber(block1Num);
-            Blocks block2 = Blocks.getBlockByNumber(block2Num);
-
-            if (block1 != null && block2 != null) {
-                System.out.println("\n===== BLOCK COMPARISON =====");
-                System.out.println("Block difference: " + Blocks.blockDiff(block1, block2));
-                System.out.println("\nTime difference:");
-                System.out.println(Blocks.timeDiff(block1, block2));
-                int transDiff = Blocks.transactionDiff(block1, block2);
-                if (transDiff >= 0) {
-                    System.out.println("\nTransactions between blocks: " + transDiff);
-                } else {
-                    System.out.println("\nCannot calculate transactions between blocks.");
-                }
-            } else {
-                System.out.println("\nOne or both block numbers were not found in " + Blocks.DEFAULT_BLOCKS_FILE + ". Try known blocks such as 15049311 and 15049321.");
-            }
-        } catch (NumberFormatException e) {
-            System.out.println("\nEnter numeric block numbers such as 15049311 and 15049321.");
-        } catch (Exception e) {
-            printInteractiveError("Could not compare those blocks", "Try known blocks such as 15049311 and 15049321", e);
-        }
-    }
-
-    private static void viewTransactionsByAddress() {
-        System.out.print("\nEnter a block number to group transactions by sender address: ");
-        try {
-            int blockNum = Integer.parseInt(readLine());
-            Blocks block = Blocks.getBlockByNumber(blockNum);
-            if (block != null) {
-                System.out.println("\n===== GROUPED TRANSACTIONS BY ADDRESS =====");
-                System.out.println(block.uniqFromTo());
-            } else {
-                System.out.println("\nNo block numbered " + blockNum + " was found in " + Blocks.DEFAULT_BLOCKS_FILE + ". Try a known block such as 15049311.");
-            }
-        } catch (NumberFormatException e) {
-            System.out.println("\nEnter a numeric block number such as 15049311.");
-        } catch (Exception e) {
-            printInteractiveError("Could not group transactions for that block", "Try a known block such as 15049311 or rerun 'make help'", e);
-        }
-    }
-
     private static void viewDashboard() {
         Insights.printDashboard(blocks, 5);
     }
 
     private static void exportReport() {
         writeReport("ethereum-report.md");
-    }
-
-    private static void viewActionBrief() {
-        Insights.printActionBrief(blocks, 5);
     }
 
     private static void viewAddressIntel() {
@@ -778,18 +658,6 @@ public class EthereumBlockExplorer {
         System.out.println("\n===== NETWORK ANALYSIS =====");
         Map<String, Object> network = NetworkAnalyzer.analyzeNetwork(blocks, 10);
         printMap(network, 0);
-    }
-
-    private static void viewAnomalies() {
-        System.out.print("\nModified z-score threshold [3.5]: ");
-        try {
-            String input = readLine().trim();
-            double threshold = input.isEmpty() ? RobustStats.DEFAULT_THRESHOLD : Double.parseDouble(input);
-            Map<String, Object> anomalies = AgentAPI.detectAnomalies(blocks, threshold);
-            printMap(anomalies, 0);
-        } catch (NumberFormatException e) {
-            System.out.println("\nEnter a numeric threshold such as 3.5 or 5.");
-        }
     }
 
     /**
@@ -850,7 +718,6 @@ public class EthereumBlockExplorer {
             "  make network              Print the network analysis in JSON",
             "  make report               Write ethereum-report.md",
             "  make run                  Open the small interactive menu",
-            "  make brief                Print the action brief",
             "  make snapshot             Print the one-call agent snapshot in JSON",
             "  make anomalies THRESHOLD=3.5  Print anomaly analysis in JSON",
             "  make miners               Print the unique miner breakdown in JSON",
@@ -889,11 +756,10 @@ public class EthereumBlockExplorer {
         List<Map<String, Object>> commands = new ArrayList<>();
         commands.add(guideEntry("snapshot", null, "snapshot", "Overview, network, and anomalies in one document"));
         commands.add(guideEntry("dashboard", null, "overview", "Dataset overview (also printed when no command is given)"));
-        commands.add(guideEntry("brief", null, "overview", "Dataset overview limited to the top five entries"));
         commands.add(guideEntry("block", "<blockNumber>", "block", "One block"));
         commands.add(guideEntry("address", "<0xAddress>", "address", "One address across all loaded blocks"));
         commands.add(guideEntry("network", null, "network", "Address graph analysis"));
-        commands.add(guideEntry("anomalies", "[zScoreThreshold]", "anomalies", "Blocks with outlying cost or volume (default threshold 3.5)"));
+        commands.add(guideEntry("anomalies", "[zScoreThreshold]", "anomalies", "Blocks with outlying ETH burn or transaction count (default threshold 3.5)"));
         commands.add(guideEntry("miners", null, "miners", "Miner breakdown and concentration"));
         commands.add(guideEntry("report", "[file]", "report", "Write the Markdown report to the file; with no file, return it in the document"));
         commands.add(guideEntry("help", null, "help", "This guide"));

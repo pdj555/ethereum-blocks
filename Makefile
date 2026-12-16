@@ -20,7 +20,7 @@ JUNIT_JAR = $(TOOLSDIR)/junit-platform-console-standalone-$(JUNIT_VERSION).jar
 REPORT_FILE = ethereum-report.md
 UI_PORT ?= 4173
 
-.PHONY: help build compile run run-json dashboard block address brief snapshot network anomalies miners report clean check-java check-junit test verify ui ui-deps ui-audit ui-build ui-contract ui-typecheck ui-serve ui-clean ui-smoke cli-smoke check-python check-ui-data check-node
+.PHONY: help build compile run run-json dashboard block address snapshot network anomalies miners report clean check-java check-junit test verify ui ui-deps ui-audit ui-build ui-contract ui-typecheck ui-serve ui-clean ui-smoke cli-smoke check-python check-ui-data check-node
 
 help:
 	@echo "Ethereum Block Explorer v5.0"
@@ -40,7 +40,6 @@ help:
 	@echo "  make network              Print the network analysis in JSON"
 	@echo "  make report               Write ethereum-report.md"
 	@echo "  make run                  Open the small interactive menu"
-	@echo "  make brief                Print the action brief"
 	@echo "  make snapshot             Print the one-call agent snapshot in JSON"
 	@echo "  make anomalies THRESHOLD=3.5  Print anomaly analysis in JSON"
 	@echo "  make miners               Print the unique miner breakdown in JSON"
@@ -169,9 +168,6 @@ block: compile
 address: compile
 	@if [ -z "$(ADDR)" ]; then echo "Missing address. Try: make address ADDR=0x58a5b1a1c67e984247a0c78f2875b0f9c781b64f"; exit 1; fi
 	@$(JAVA) $(MAIN) --json address $(ADDR)
-
-brief: compile
-	@$(JAVA) $(MAIN) brief
 
 snapshot: compile
 	@$(JAVA) $(MAIN) --json snapshot

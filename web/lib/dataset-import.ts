@@ -5,8 +5,6 @@ export {
   DatasetImportError,
   MAX_BLOCK_RECORDS,
   MAX_CSV_COLUMNS,
-  MAX_GAS_LIMIT,
-  MAX_GAS_PRICE_WEI,
   MAX_TRANSACTION_RECORDS
 } from "./dataset-import-core";
 import { DatasetImportError } from "./dataset-import-core";

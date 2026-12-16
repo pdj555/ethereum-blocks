@@ -3,6 +3,7 @@ import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.FileReader;
 import java.io.IOException;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -23,6 +24,9 @@ public class Blocks implements Comparable<Blocks> {
 	private String miner;			// Miner address
 	private long timestamp; 		// Unix timestamp
 	private int transactionCount;	// Transaction count
+	private long gasLimit;
+	private long gasUsed;
+	private Long baseFeePerGas;		// wei per gas; null before the London fork (EIP-1559)
 	private static ArrayList<Blocks> blocks = null;
 	private static Map<Integer, Blocks> blockMap = new HashMap<>();  // For O(1) lookups
 	private static final Map<Integer, ArrayList<Transaction>> transactionsByBlock = new HashMap<>();
@@ -135,17 +139,23 @@ public class Blocks implements Comparable<Blocks> {
 	
 	
 	/**
-	 * This constructs a Block object and initiates the variables number, miner, timestamp, and transactionsCount.
+	 * This constructs a Block object from one row of the block export.
 	 * @param number The number that identifies which block we are referring to
 	 * @param miner The address of the block 
 	 * @param timestamp The time that the block was added to the chain
 	 * @param transactionCount The number that identifies the number of transaction associated with the block
+	 * @param gasLimit The most gas the block's transactions could use
+	 * @param gasUsed The gas they used
+	 * @param baseFeePerGas The EIP-1559 base fee in wei per gas, or null for a block before London
 	 */
-	public Blocks(int number, String miner, long timestamp, int transactionCount) throws NumberFormatException, IOException, NullPointerException{
+	public Blocks(int number, String miner, long timestamp, int transactionCount, long gasLimit, long gasUsed, Long baseFeePerGas) throws NumberFormatException, IOException, NullPointerException{
 		this.number = number;
 		this.miner = miner;
 		this.timestamp = timestamp;
 		this.transactionCount = transactionCount;
+		this.gasLimit = gasLimit;
+		this.gasUsed = gasUsed;
+		this.baseFeePerGas = baseFeePerGas;
 		readTransactions(DEFAULT_TRANSACTIONS_FILE);
 		returnString.append("Block Number: " + number + " Miner Address: " + miner);
 	}
@@ -178,6 +188,36 @@ public class Blocks implements Comparable<Blocks> {
 	}
 	
 	
+	public long getGasLimit() {
+		return gasLimit;
+	}
+
+	public long getGasUsed() {
+		return gasUsed;
+	}
+
+	/** Wei per gas, or null for a block before the London fork. */
+	public Long getBaseFeePerGas() {
+		return baseFeePerGas;
+	}
+
+	/**
+	 * ETH destroyed by this block under EIP-1559: base fee times gas used. Exact, and
+	 * independent of how many of the block's transactions were exported. Null before London.
+	 */
+	public BigInteger burnedWei() {
+		return baseFeePerGas == null ? null : BigInteger.valueOf(baseFeePerGas).multiply(BigInteger.valueOf(gasUsed));
+	}
+
+	/** ETH moved by the block's exported transactions, in wei. */
+	public BigInteger valueWei() {
+		BigInteger total = BigInteger.ZERO;
+		for (Transaction t : transactions) {
+			total = total.add(t.getValueWei());
+		}
+		return total;
+	}
+
 	/**
 	 * Returns a copy of the transactions ArrayList
 	 * @return Copy of transactions ArrayList
@@ -271,7 +311,7 @@ public class Blocks implements Comparable<Blocks> {
 	}
 
 	/**
-	 * Reads and stores the 1st, 10th, 17th, and 18th columns of a file. 
+	 * Reads the block export: number, miner, gas limit, gas used, timestamp, transaction count, and base fee. 
 	 * @param filename File that you want to be read
 	 * @throws NumberFormatException 
 	 * @throws IOException
@@ -333,6 +373,11 @@ public class Blocks implements Comparable<Blocks> {
 					String minerAddress = fileData[9].trim();
 					long timestamp = Long.parseLong(fileData[16].trim());
 					int transactionCount = Integer.parseInt(fileData[17].trim());
+					long gasLimit = Long.parseLong(fileData[14].trim());
+					long gasUsed = Long.parseLong(fileData[15].trim());
+					// The base fee column exists from the London fork on; older exports leave it out.
+					String baseFeeText = fileData.length > 18 ? fileData[18].trim() : "";
+					Long baseFeePerGas = baseFeeText.isEmpty() ? null : Long.parseLong(baseFeeText);
 					
 					// Validate parsed data
 					if (blockNumber < 0) {
@@ -353,7 +398,13 @@ public class Blocks implements Comparable<Blocks> {
 						continue;
 					}
 					
-					b.add(new Blocks(blockNumber, minerAddress, timestamp, transactionCount));
+					if (gasLimit < 0 || gasUsed < 0 || gasUsed > gasLimit || (baseFeePerGas != null && baseFeePerGas < 0)) {
+						skippedBlockRows++;
+						recordLoadWarning("Warning: Invalid gas or base fee at line " + lineNumber + ", skipping");
+						continue;
+					}
+					
+					b.add(new Blocks(blockNumber, minerAddress, timestamp, transactionCount, gasLimit, gasUsed, baseFeePerGas));
 					
 				} catch (FileNotFoundException e) {
 					throw e;
@@ -519,9 +570,8 @@ public class Blocks implements Comparable<Blocks> {
 	
 	
 	/**
-	 * Reads in information from a specifically formated text file. It corresponds the columbs of the text file
-	 * to the information we need to interact with transactions. Regarding transactions it obtains the number, index,
-	 * gas limit, gas price, from address, and to address.
+	 * Reads the transactions of this block from the transaction export: block number, index,
+	 * sender, recipient, and value.
 	 * @param filename The name of the file that contains the specifically formated text with the information we need
 	 * @throws NumberFormatException
 	 * @throws IOException
@@ -537,81 +587,6 @@ public class Blocks implements Comparable<Blocks> {
 	}
 	
 	
-	/**
-	 * Computes and returns the average transaction cost of all transactions
-	 * @return The average transaction cost
-	 */
-	public double avgTransactionCost() {
-		if (transactions == null || transactions.isEmpty()) {
-			return 0.0;
-		}
-		double totalCost = 0.0;
-		int numTrans = transactions.size();
-		
-		for (Transaction t : transactions) {
-			totalCost += t.transactionCost();
-		}
-		return totalCost/numTrans;
-	}
-	
-	
-	/**
-	 * Finds every unique from address and keeps track of the Transaction involving that
-	 * from address, then returns a formatted summary.
-	 * @return Human-readable grouped transaction summary
-	 */
-	public String uniqFromTo() {
-		// Use LinkedHashMap to maintain insertion order (based on first appearance)
-		Map<String, ArrayList<Transaction>> fromAddressMap = new LinkedHashMap<>();
-		Map<String, Integer> firstAppearance = new HashMap<>();
-		String lineSeparator = "\n";
-		
-		// Group transactions by from address in O(n) time
-		for (int i = 0; i < transactions.size(); i++) {
-			Transaction t = transactions.get(i);
-			String fromAddr = t.getFromAddress();
-			
-			// Track first appearance index for ordering
-			if (!firstAppearance.containsKey(fromAddr)) {
-				firstAppearance.put(fromAddr, i);
-			}
-			
-			// Add transaction to the list for this from address
-			fromAddressMap.computeIfAbsent(fromAddr, k -> new ArrayList<>()).add(t);
-		}
-		
-		// Sort from addresses by their first appearance
-		ArrayList<String> sortedFromAddresses = new ArrayList<>(fromAddressMap.keySet());
-		sortedFromAddresses.sort((a, b) -> firstAppearance.get(a).compareTo(firstAppearance.get(b)));
-		
-		StringBuilder report = new StringBuilder();
-		report.append("Each transaction by from address for Block ").append(number);
-		
-		// Print transactions grouped by from address
-		for (String fromAddr : sortedFromAddresses) {
-			report.append(lineSeparator).append("From ").append(fromAddr);
-			
-			double totalCost = 0.0;
-			ArrayList<Transaction> transactionsForAddress = fromAddressMap.get(fromAddr);
-			
-			// Sort transactions by index to maintain order
-			transactionsForAddress.sort((a, b) -> Integer.compare(a.getIndex(), b.getIndex()));
-			
-			for (Transaction t : transactionsForAddress) {
-				totalCost += t.transactionCost();
-				report.append(lineSeparator).append(" -> ").append(t.getToAddress());
-			}
-			
-			report.append(lineSeparator)
-				.append("Total cost of transactions: ")
-				.append(String.format(Locale.ROOT, "%.8f", totalCost))
-				.append(" ETH")
-				.append(lineSeparator);
-		}
-
-		return report.toString().trim();
-	}
-
 	private static void ensureTransactionCacheLoaded(String filename) throws IOException {
 		if (filename == null || filename.trim().isEmpty()) {
 			throw new IllegalArgumentException("Transaction filename cannot be null or empty");
@@ -642,23 +617,26 @@ public class Blocks implements Comparable<Blocks> {
 
 				try {
 					String[] fileData = CsvReader.parseRecord(line.trim());
-					if (fileData.length < 10) {
+					if (fileData.length < 8) {
 						skippedTransactionRows++;
 						if (firstSkippedLine < 0) {
 							firstSkippedLine = lineNumber;
-							firstSkippedReason = "Expected at least 10 columns";
+							firstSkippedReason = "Expected at least 8 columns";
 						}
 						continue;
 					}
 
 					int tranNumber = Integer.parseInt(fileData[3].trim());
 					int tranIndex = Integer.parseInt(fileData[4].trim());
-					int tranGasLimit = Integer.parseInt(fileData[8].trim());
-					long tranGasPrice = (long) Double.parseDouble(fileData[9].trim());
 					String tranFromAdr = fileData[5].trim();
 					String tranToAdr = fileData[6].trim();
+					String valueText = fileData[7].trim();
+					BigInteger valueWei = Wei.parse(valueText);
+					if (valueWei == null) {
+						throw new IllegalArgumentException("Value is not a whole number of wei");
+					}
 
-					Transaction nT = new Transaction(tranNumber, tranIndex, tranGasLimit, tranGasPrice, tranFromAdr, tranToAdr);
+					Transaction nT = new Transaction(tranNumber, tranIndex, valueWei, Wei.isRounded(valueText), tranFromAdr, tranToAdr);
 					indexedTransactionsByBlock
 						.computeIfAbsent(tranNumber, k -> new TreeMap<>())
 						.putIfAbsent(tranIndex, nT);

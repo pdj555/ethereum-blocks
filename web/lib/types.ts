@@ -5,7 +5,14 @@ export type BlockRecord = {
   miner: string;
   timestamp: number;
   transactionCountMetadata: number;
+  gasLimit: number;
+  gasUsed: number;
+  /** Wei per gas; null before the London fork, when blocks burned nothing. */
+  baseFeePerGas: number | null;
 };
+
+/** A plain transfer sends ETH and no data; a call carries input data; a creation has no recipient. */
+export type TransactionKind = "transfer" | "call" | "create";
 
 export type TransactionRecord = {
   blockNumber: number;
@@ -13,20 +20,22 @@ export type TransactionRecord = {
   from: string;
   to: string;
   contractCreation: boolean;
-  gasLimit: number;
-  gasPrice: number;
-  costEth: number;
+  kind: TransactionKind;
+  /** ETH moved from sender to recipient, in wei. Gas fees are not part of it. */
+  valueWei: bigint;
+  valueEth: number;
+  /** The export wrote the value in scientific notation, so only a few digits survive. */
+  valueRounded: boolean;
 };
 
-export type BlockView = {
-  number: number;
-  miner: string;
-  timestamp: number;
+export type BlockView = BlockRecord & {
   displayTimestamp: string;
-  transactionCountMetadata: number;
+  /** Base fee x gas used, from the block's own row; null before London. */
+  burnedEth: number | null;
   parsedTransactionCount: number;
-  totalCostEth: number;
-  avgCostEth: number;
+  /** ETH moved by the block's parsed transactions; meaningful only when there are some. */
+  valueEth: number;
+  valueRounded: boolean;
   uniqueSenders: number;
   uniqueReceivers: number;
   topSenders: Array<{ address: string; count: number }>;
@@ -40,6 +49,8 @@ export type AddressProfile = {
   outboundCount: number;
   inboundEth: number;
   outboundEth: number;
+  /** At least one of the values behind these totals was rounded by the export. */
+  valueRounded: boolean;
   firstBlock: number;
   lastBlock: number;
   totalInteractions: number;
@@ -61,7 +72,11 @@ export type Overview = {
   blockRangeStart: number;
   blockRangeEnd: number;
   avgTransactionsPerBlock: number;
-  avgCostPerTxEth: number;
+  gasUsedRatio: number;
+  /** Null when no loaded block has a base fee. */
+  burnedEth: number | null;
+  valueEth: number;
+  valueRoundedTransactions: number;
   blocksWithParsedTransactions: number;
   topMinerShare: number;
 };
@@ -79,11 +94,12 @@ export type Dataset = {
   activeAddresses: AddressProfile[];
   heaviestSender: AddressProfile | null;
   heaviestReceiver: AddressProfile | null;
-  largestTransaction: { blockNumber: number; costEth: number } | null;
+  largestTransaction: TransactionRecord | null;
   blockMap: Map<number, BlockView>;
   addressMap: Map<string, AddressProfile>;
   txSeries: number[];
-  costSeries: number[];
+  /** ETH burned per block; 0 for a block without a base fee. */
+  burnSeries: number[];
   blockNumbers: number[];
   anomalies: AnomalyReport;
 };

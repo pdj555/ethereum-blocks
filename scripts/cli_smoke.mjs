@@ -153,9 +153,8 @@ try {
   const dashboard = runMake(["dashboard"]);
   assertCondition(dashboard.includes("ETHEREUM DASHBOARD"), "Dashboard output did not render.");
 
-  const brief = runMake(["brief"]);
-  assertCondition(brief.includes("ETHEREUM ACTION BRIEF"), "Brief output did not render.");
-  assertCondition(brief.includes("Strategic signals:"), "Brief output is missing strategic signals.");
+  assertCondition(dashboard.includes("Burned (base fee x gas used): 59.22108911 ETH"), "Dashboard is missing the exact burn total.");
+  assertCondition(!/cost/i.test(dashboard), "Dashboard still reports a fee-ceiling cost.");
 
   const snapshot = parseJsonOutput(["snapshot"]);
   assertCondition(snapshot.schema === "ethereum-block-explorer.agent-snapshot.v1", "Snapshot schema mismatch.");
@@ -166,6 +165,8 @@ try {
   const overview = parseJsonOutput(["run-json"]);
   assertCondition(overview.blocks_loaded === 100, "Overview blocks_loaded mismatch.");
   assertCondition(Array.isArray(overview.top_miners), "Overview is missing top_miners.");
+  assertCondition(overview.burned_eth === 59.221089108421466635, "Overview burned_eth is not the exact sum of base fee x gas used.");
+  assertCondition(overview.value_rounded_transactions === 1001, "Overview does not count the values the export rounded.");
   withTemporarilyMissingFile(blocksFile, function () {
     expectMakeFailure(
       ["run-json"],
@@ -182,6 +183,7 @@ try {
   const block = parseJsonOutput(["block", "N=15049311"]);
   assertCondition(block.block_number === 15049311, "Block lookup returned the wrong block.");
   assertCondition(typeof block.miner === "string", "Block lookup is missing the miner.");
+  assertCondition(block.burned_eth === 0.13215195359905285 && block.value_eth === 5.2621, "Block lookup burn or value is wrong.");
   expectMakeFailure(["block"], "Missing block number. Try: make block N=15049311");
 
   const address = parseJsonOutput(["address", `ADDR=${defaultAddress}`]);
@@ -198,7 +200,7 @@ try {
   assertCondition(Array.isArray(network.whales), "Network analysis is missing whales.");
 
   const anomalies = parseJsonOutput(["anomalies"]);
-  assertCondition(Array.isArray(anomalies.cost_anomalies), "Anomalies output is missing cost_anomalies.");
+  assertCondition(Array.isArray(anomalies.burn_anomalies), "Anomalies output is missing burn_anomalies.");
   assertCondition(Array.isArray(anomalies.volume_anomalies), "Anomalies output is missing volume_anomalies.");
   expectMakeFailure(
     ["anomalies", "THRESHOLD=not-a-number"],
@@ -216,7 +218,7 @@ try {
   assertCondition(existsSync(reportFile), "Report command did not write ethereum-report.md.");
   const report = readFileSync(reportFile, "utf8");
   assertCondition(report.includes("# Ethereum Blocks: Lean Report"), "Report output is missing the report heading.");
-  assertCondition(report.includes("## Action Brief"), "Report output is missing the action brief section.");
+  assertCondition(report.includes("## Blocks That Burned the Most ETH"), "Report output is missing the burn section.");
 
   // --json contract: one schema-valid document per command, exit 0.
   const guide = expectCli(["--json", "help"], 0, "help").document;
@@ -297,7 +299,7 @@ try {
   const inlineReport = expectCli(["--json", "report"], 0, "report").document;
   assertCondition(inlineReport.file === null && inlineReport.markdown.includes("# Ethereum Blocks: Lean Report"), "report without a file did not return the Markdown.");
   const textReport = runCli(["report"]);
-  assertCondition(textReport.status === 0 && textReport.stdout.includes("## Action Brief"), "report without a file did not print the Markdown.");
+  assertCondition(textReport.status === 0 && textReport.stdout.includes("## Blocks That Burned the Most ETH"), "report without a file did not print the Markdown.");
   assertCondition(existsSync(reportFile) === hadReport, "report without a file wrote into the working directory.");
   // A report that cannot be written says why.
   const unwritable = join(tmpdir(), "cli-smoke-no-such-directory", "report.md");
@@ -383,7 +385,7 @@ try {
     jvm: ["-Dline.separator=\r\n", "-Dfile.encoding=UTF-16", "-Dstdout.encoding=UTF-16", "-Dstderr.encoding=UTF-16"],
     encoding: "latin1"
   };
-  [["report"], ["--json", "report"], ["dashboard"], ["brief"], ["help"], ["miners"], ["network"], ["--json", "snapshot"], ["--json", "block", "1"]].forEach(function (args) {
+  [["report"], ["--json", "report"], ["dashboard"], ["help"], ["miners"], ["network"], ["--json", "snapshot"], ["--json", "block", "1"]].forEach(function (args) {
     const home = runCli(args, { encoding: "latin1" });
     const away = runCli(args, otherPlatform);
     assertCondition(home.status === away.status, `${args.join(" ")} exited ${away.status} under CRLF and UTF-16 defaults, ${home.status} otherwise.`);
@@ -392,7 +394,7 @@ try {
   });
   const crlfError = runCli(["block", "1"], otherPlatform);
   assertCondition(crlfError.stderr.includes("No block numbered 1") && !crlfError.stderr.replace(/^Picked up.*\r?\n/m, "").includes("\r"), "stderr followed the platform line separator or encoding.");
-  [["report"], ["--json", "report"], ["dashboard"], ["brief"], ["--json", "snapshot"], ["block", "15049311"], ["address", defaultAddress]].forEach(function (args) {
+  [["report"], ["--json", "report"], ["dashboard"], ["--json", "snapshot"], ["block", "15049311"], ["address", defaultAddress]].forEach(function (args) {
     const home = runCli(args, { encoding: "latin1" });
     const abroad = runCli(args, foreign);
     assertCondition(home.status === 0 && abroad.status === 0, `${args.join(" ")} failed under a different locale.`);

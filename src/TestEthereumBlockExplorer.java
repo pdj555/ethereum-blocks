@@ -21,7 +21,7 @@ class TestEthereumBlockExplorer {
         assertTrue(help.contains("make verify"));
         assertTrue(help.contains("Commands:"));
         assertTrue(help.contains("Serve the visual explorer at http://localhost:4173"));
-        assertTrue(help.contains("make brief"));
+        assertFalse(help.contains("make brief"));
         assertTrue(help.contains("make test"));
         assertTrue(help.contains("make cli-smoke"));
         assertTrue(help.contains("make ui-smoke"));
@@ -176,7 +176,7 @@ class TestEthereumBlockExplorer {
             names.add((String) command.get("name"));
         }
         assertEquals(
-            List.of("snapshot", "dashboard", "brief", "block", "address", "network", "anomalies", "miners", "report", "help"),
+            List.of("snapshot", "dashboard", "block", "address", "network", "anomalies", "miners", "report", "help"),
             names);
         assertEquals(List.of("0", "1", "2", "3", "4"), new ArrayList<>(((Map<String, Object>) guide.get("exit_codes")).keySet()));
         assertTrue(Files.exists(Path.of((String) guide.get("schema"))), "schema file named by the guide is missing");

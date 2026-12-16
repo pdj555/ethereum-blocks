@@ -1,14 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { Dataset, SearchMode } from "@/lib/types";
+import type { Dataset, SearchMode, TransactionRecord } from "@/lib/types";
 import {
   formatDecimal,
   formatEth,
+  formatGwei,
   formatInteger,
   formatPercent,
   formatRange,
-  formatSignedEth,
+  formatValue,
   looksLikeAddress,
   shorten
 } from "@/lib/utils";
@@ -82,7 +83,8 @@ export function SideRail({ dataset, onJump }: SideRailProps) {
             value={formatRange(overview.blockRangeStart, overview.blockRangeEnd)}
           />
           <SnapshotRow label="Avg tx / block" value={formatDecimal(overview.avgTransactionsPerBlock, 2)} />
-          <SnapshotRow label="Avg cost / parsed tx" value={formatEth(overview.avgCostPerTxEth)} />
+          <SnapshotRow label="Gas used" value={formatPercent(overview.gasUsedRatio)} />
+          <SnapshotRow label="Burned" value={overview.burnedEth === null ? "—" : formatEth(overview.burnedEth)} />
           <SnapshotRow label="Parsed blocks" value={formatInteger(overview.blocksWithParsedTransactions)} />
         </div>
       </SectionFrame>
@@ -117,7 +119,7 @@ export function SideRail({ dataset, onJump }: SideRailProps) {
       <SectionFrame title="Anomalies">
         <div className="action-list">
           {[
-            ...dataset.anomalies.cost.map((item) => ({ ...item, what: "avg cost" })),
+            ...dataset.anomalies.burn.map((item) => ({ ...item, what: "burn" })),
             ...dataset.anomalies.volume.map((item) => ({ ...item, what: "tx count" }))
           ].map((item) => (
             <JumpButton
@@ -129,7 +131,7 @@ export function SideRail({ dataset, onJump }: SideRailProps) {
               onJump={onJump}
             />
           ))}
-          {dataset.anomalies.cost.length + dataset.anomalies.volume.length === 0 ? (
+          {dataset.anomalies.burn.length + dataset.anomalies.volume.length === 0 ? (
             <GlanceRow label="None" value={`at ${formatDecimal(dataset.anomalies.threshold, 1)}`} />
           ) : null}
         </div>
@@ -155,8 +157,12 @@ export function SideRail({ dataset, onJump }: SideRailProps) {
             value={dataset.largestTransaction ? `Block ${dataset.largestTransaction.blockNumber}` : "—"}
           />
           <GlanceRow
-            label="Cost"
-            value={dataset.largestTransaction ? formatEth(dataset.largestTransaction.costEth) : "—"}
+            label="Value"
+            value={
+              dataset.largestTransaction
+                ? formatValue(dataset.largestTransaction.valueEth, dataset.largestTransaction.valueRounded)
+                : "—"
+            }
           />
           <GlanceRow
             label="Heaviest sender"
@@ -166,7 +172,10 @@ export function SideRail({ dataset, onJump }: SideRailProps) {
             label="Heaviest receiver"
             value={dataset.heaviestReceiver ? shorten(dataset.heaviestReceiver.address) : "—"}
           />
-          <GlanceRow label="Avg tx / block" value={formatDecimal(overview.avgTransactionsPerBlock, 2)} />
+          <GlanceRow
+            label="Value moved"
+            value={formatValue(overview.valueEth, overview.valueRoundedTransactions > 0)}
+          />
         </div>
       </SectionFrame>
     </div>
@@ -296,14 +305,22 @@ function BlockResult({
           />
           <Stat label="Parsed tx" value={formatInteger(block.parsedTransactionCount)} />
           <Stat label="Metadata tx" value={formatInteger(block.transactionCountMetadata)} />
-          <Stat label="Avg cost" value={formatEth(block.avgCostEth)} />
+          <Stat label="Burned" value={block.burnedEth === null ? "—" : formatEth(block.burnedEth)} />
         </div>
         <div className="detail-grid">
           <DetailBlock
             title="Block view"
             rows={[
               ["Timestamp", block.displayTimestamp],
-              ["Total cost", formatEth(block.totalCostEth)],
+              ["Base fee", block.baseFeePerGas === null ? "—" : formatGwei(block.baseFeePerGas)],
+              [
+                "Gas used",
+                `${formatInteger(block.gasUsed)} · ${formatPercent(block.gasLimit ? block.gasUsed / block.gasLimit : 0)}`
+              ],
+              [
+                "Value moved",
+                block.parsedTransactionCount ? formatValue(block.valueEth, block.valueRounded) : "—"
+              ],
               ["Unique senders", formatInteger(block.uniqueSenders)],
               ["Unique receivers", formatInteger(block.uniqueReceivers)]
             ]}
@@ -395,9 +412,9 @@ function AddressResult({
       <div className={`result-body${swapping ? " is-swapping" : ""}`}>
         <div className="stat-grid">
           <Stat label="Touches" value={formatInteger(profile.totalInteractions)} />
-          <Stat label="Inbound" value={formatEth(profile.inboundEth)} />
-          <Stat label="Outbound" value={formatEth(profile.outboundEth)} />
-          <Stat label="Net flow" value={formatSignedEth(profile.netFlowEth)} />
+          <Stat label="Received" value={formatValue(profile.inboundEth, profile.valueRounded)} />
+          <Stat label="Sent" value={formatValue(profile.outboundEth, profile.valueRounded)} />
+          <Stat label="Net flow" value={formatValue(profile.netFlowEth, profile.valueRounded, true)} />
         </div>
         <div className="detail-grid">
           <DetailBlock
@@ -601,13 +618,7 @@ function TransactionTable({
   transactions,
   onJump
 }: {
-  transactions: Array<{
-    index: number;
-    from: string;
-    to: string;
-    contractCreation: boolean;
-    costEth: number;
-  }>;
+  transactions: TransactionRecord[];
   onJump: JumpHandler;
 }) {
   const pageSize = 50;
@@ -649,7 +660,7 @@ function TransactionTable({
               <th>From</th>
               <th>To</th>
               <th>Type</th>
-              <th>Cost</th>
+              <th>Value</th>
             </tr>
           </thead>
           <tbody>
@@ -666,8 +677,14 @@ function TransactionTable({
                     <JumpLink mode="address" value={tx.to} label={shorten(tx.to)} onJump={onJump} className="address-chip" />
                   )}
                 </td>
-                <td>{tx.contractCreation ? <span className="pill alert">Create</span> : <span className="pill">Transfer</span>}</td>
-                <td>{formatEth(tx.costEth)}</td>
+                <td>
+                  {tx.kind === "create" ? (
+                    <span className="pill alert">Create</span>
+                  ) : (
+                    <span className="pill">{tx.kind === "call" ? "Call" : "Transfer"}</span>
+                  )}
+                </td>
+                <td>{formatValue(tx.valueEth, tx.valueRounded)}</td>
               </tr>
             ))}
           </tbody>

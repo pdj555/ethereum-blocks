@@ -11,10 +11,13 @@ const importSender = "0x2222222222222222222222222222222222222222";
 const importReceiver = "0x3333333333333333333333333333333333333333";
 
 function blockRow(number) {
-  const fields = Array(18).fill("");
+  const fields = Array(19).fill("");
   fields[0] = String(number);
   fields[9] = importMiner;
+  fields[14] = "30000000";
+  fields[15] = "15000000";
   fields[16] = "1700000000";
+  fields[18] = "10000000000";
   fields[17] = number === 900000 ? "120" : "0";
   return fields.join(",");
 }
@@ -31,7 +34,8 @@ function transactionRow(index, blockNumber = 900000) {
     importReceiver,
     "0",
     "21000",
-    "1000000000"
+    "1000000000",
+    "0x"
   ].join(",");
 }
 
@@ -41,6 +45,8 @@ const malformedQuotedBlocks = `"900000"0${blockRow(900000).slice(String(900000).
 const invalidBlockNumberFields = Array(18).fill("");
 invalidBlockNumberFields[0] = "not-a-block";
 invalidBlockNumberFields[9] = importMiner;
+invalidBlockNumberFields[14] = "30000000";
+invalidBlockNumberFields[15] = "15000000";
 invalidBlockNumberFields[16] = "1700000000";
 invalidBlockNumberFields[17] = "0";
 const invalidBlockNumberBlocks = invalidBlockNumberFields.join(",");
@@ -119,9 +125,14 @@ try {
     await page.getByText("100 blocks", { exact: true }).first().isVisible(),
     "Overview summary did not render."
   );
-  // Same blocks and scores as `make anomalies`: 10.4 and 7.3 on average cost.
-  await page.getByRole("button", { name: /Block 15049321\s*avg cost high \| score 10\.4/ }).waitFor();
-  await page.getByRole("button", { name: /Block 15049322\s*avg cost high \| score 7\.3/ }).waitFor();
+  // Every ETH figure is one Ethereum defines: burn (base fee x gas used) and value moved.
+  const home = await page.locator("body").innerText();
+  assertCondition(!/\bcost\b/i.test(home), "The explorer still reports a fee-ceiling cost.");
+  assertCondition(home.includes("59.221089 ETH"), "The burn total is not the exact sum of base fee x gas used.");
+  assertCondition(home.includes("0.132152 ETH"), "Block 15049311 does not show the ETH it burned.");
+  assertCondition(/≈\s?5\.26 ETH/.test(home), "Block 15049311 does not mark its value as rounded by the export.");
+  // Same as `make anomalies`: no block's burn is an outlier at 3.5.
+  await page.getByText("at 3.5", { exact: true }).waitFor();
 
   await page.getByRole("button", { name: "Load your CSVs" }).click();
   await page.getByLabel("Blocks CSV").setInputFiles({

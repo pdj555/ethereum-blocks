@@ -170,7 +170,7 @@ export function BlockTimeline({
           const txCount = dataset.txSeries[index] ?? 0;
           const intensity = txCount / peak;
           const isActive = activeBlock === blockNumber;
-          const title = `Block ${blockNumber} · ${formatInteger(txCount)} parsed tx · ${formatEth(dataset.costSeries[index] ?? 0)}`;
+          const title = `Block ${blockNumber} · ${formatInteger(txCount)} parsed tx · ${formatEth(dataset.burnSeries[index] ?? 0)} burned`;
 
           return (
             <button
